@@ -1,5 +1,101 @@
 # Changelog
 
+## 0.6.0
+
+Motion. Tweens and springs, one component morphing into another, ten screen
+transitions, eight demo apps that use them and a recorder that films them.
+123 components become 134.
+
+### Added
+
+- **Motion values** (`animate.ts`): `Spring`, solved in closed form, which
+  keeps its velocity when its target changes and takes a `nudge()`;
+  `StateTransition`, `Visibility`, `stagger`, `interval`, `keyframes`,
+  `lerpValues` and the `springs` presets. `Tween` takes a delay and per-call
+  options. `ease` grows from 10 curves to 22, among them four made for
+  interfaces (`enter`, `exit`, `move`, `emphasized`), with `cubicBezier()` for
+  any CSS timing curve and `steps()` for motion in a fixed number of frames.
+- **Frame demand.** Reading a value that has not settled asks for another
+  frame, so the app paints while something is moving and stops when nothing
+  is. A screen no longer needs `animated: true` for motion that ends.
+  `requestFrame()` asks by hand, and `motion: "off"` on the app lands every
+  tween, spring and transition at once.
+- **Component morphing** (`motion.ts`): `morph` turns any component into any
+  other, each given as a rect and a draw function, with `reflow`, `crop` and
+  `scale` fits and an optional container that the morph draws itself. `appear`
+  brings anything in or takes it out in nine effects, and `swap` replaces what
+  is in a box.
+- **Shapes** (`shape.ts`): `contours`, `pathLength`, `trimPath`, `pointAt`,
+  `morphPath` and `PathMorph`. Paths with different numbers of contours split
+  and merge. Built on them: `iconMorph`, `iconDrawOn`, `drawOn`, `ripple` and
+  `successMark`.
+- **Text and numbers**: `morphText` re-letters one line into another, and
+  `odometer` shows a number on wheels.
+- **Screen transitions**: `slide`, `cover`, `reveal`, `fade`, `zoom`, `wipe`,
+  `iris`, `dissolve`, `expand`, `collapse` and `none`, set on the app, on a
+  screen or on a single call, and drawn by `transitionFrame`. `app.push()` and
+  `app.pop()` keep a history and play a transition back in reverse.
+- **Group drawing** on the raster: `group(alpha, draw)` fades several things
+  as one. With it come `withLayer`, `drawRasterRect`, `drawRasterDithered`,
+  `erase`, an alpha and a blend mode on `drawRaster`, and transparent layers
+  from a shared pool.
+- **Fractional positions.** `pageDots`, `tabBar`, `toggle`, `compactToggle`,
+  `compactTabs`, `segmentedControl`, `switchRow` and `menu` accept a position
+  between two items, so a selection can slide. Whole numbers and booleans draw
+  exactly what they did before.
+- `RenderContext.age`, the milliseconds since a screen was entered. A `clock`
+  option on `GlyphApp`, for tests and recordings. `iconPath()`, `fadeGray()`,
+  `lerpPoint`, `lerpRect`, `lerpCorners` and `raster.baselineOffset()`.
+- **Eight demo apps** in `src/demos`: Capsule, Home, Weather, Focus, Music,
+  Route, Activity and Messages. The preview's **App** menu runs them, with the
+  mouse and keyboard standing in for the four gestures, an autoplay that
+  follows each demo's storyboard and a switch for motion.
+- **Three reference screens**: Motion · Easing, Motion · Shapes and
+  Motion · Transitions. `img/splash.png` shows all twenty-two.
+- **`npm run record`** films the demos frame by frame on a clock it steps
+  itself: an MP4 with captions and gesture markers, and with `--gif` the bare
+  framebuffer. The loops in the README are made with it.
+
+### Changed
+
+- A double tap that no screen handles goes back with `app.pop()`. It used to
+  do nothing, and still does when nothing was reached with `push()`.
+- `goto()` takes `{ direction, transition }` as well as a bare direction.
+
+### Fixed
+
+- `Tween.set()` left the tween without a duration, so the next `to()` jumped
+  instead of animating.
+- `npm test` failed in desktop Chrome because the test page asked for a
+  favicon that is not there.
+- The catalog tool misread a parameter list that contained an arrow function.
+
+### Tests
+
+- 278 checks, up from 178. The new ones hold motion to what it promises:
+  every easing runs from 0 to 1, a spring's value depends only on the time it
+  is asked about, every wrapper is pixel-identical to a plain draw at both
+  ends, and the paint loop runs for exactly as long as something is moving.
+  They also cover path measuring, trimming and morphing, group opacity, the
+  dither screen behind `dissolve`, transitions per app, per screen and per
+  call, `push` and `pop`, and fractional positions in components.
+- Each demo app is played through its storyboard on a stepped clock. It has
+  to come out the same twice, stay inside the ink budget at its brightest
+  frame, and draw from the bitmap atlas alone.
+- The three new reference screens are held to the same ink budget, contrast
+  lint and atlas coverage as the others.
+
+### Notes
+
+- All of this has been built, tuned and filmed in a browser. None of it has
+  been on glasses, where the link sets the frame rate: see "Motion and the
+  transport" in the README.
+- The nineteen existing reference screens render pixel for pixel as they did
+  in 0.5.0, in both surface styles, apart from their page dots, which now
+  count three more screens.
+- The demos and the new screens use only type sizes already in the shipped
+  atlas, so `public/fonts/inter.json` did not need regenerating.
+
 ## 0.5.0
 
 The component library. 49 components become 123, 140 icons become 279, and

@@ -40,7 +40,10 @@ export interface MenuItem {
     chevron?: boolean;
 }
 export interface MenuOptions {
-    /** Index of the highlighted row. */
+    /**
+     * Index of the highlighted row. May be fractional: the highlight is drawn
+     * between two rows, so a spring following the selection makes it glide.
+     */
     selected?: number;
     /** Index of the first visible row. Defaults to keeping `selected` in view. */
     offset?: number;

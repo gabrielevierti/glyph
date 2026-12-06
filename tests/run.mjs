@@ -51,6 +51,23 @@ try {
     })`);
     results.push({ name: "preview loads and paints", pass: state.painting && previewErrors.length === 0, detail: previewErrors[0] ?? "" });
     results.push({ name: "preview stylesheet is applied", pass: state.styled, detail: "" });
+
+    // And the other thing the preview does: run a demo app, on autoplay.
+    previewErrors.length = 0;
+    await preview.goto("http://localhost:5199/?demo=home&autoplay");
+    await preview.waitForFunction("document.querySelector('#stats')?.textContent?.includes('fps')", null, { timeout: 15000 })
+      .catch(() => undefined);
+    await preview.waitForFunction("document.querySelector('#screen-name')?.textContent !== 'Home'", null, { timeout: 8000 })
+      .catch(() => undefined);
+    const demo = await preview.evaluate(`({
+      chosen: document.querySelector("#demo")?.value,
+      screen: document.querySelector("#screen-name")?.textContent
+    })`);
+    results.push({
+      name: "preview plays a demo's storyboard",
+      pass: demo.chosen === "home" && demo.screen !== "Home" && previewErrors.length === 0,
+      detail: previewErrors[0] ?? `on "${demo.screen}"`
+    });
     await preview.close();
   }
 

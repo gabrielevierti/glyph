@@ -136,4 +136,21 @@ export interface RasterOptions {
     lint?: boolean | {
         minDelta: number;
     };
+    /**
+     * Start see-through rather than at level 0, and remember which pixels have
+     * been drawn on. This is what a compositing layer is: laid over another
+     * raster, it covers only where something was drawn. `raster.group()` and
+     * `raster.layer(w, h, { transparent: true })` make these for you.
+     */
+    transparent?: boolean;
 }
+/**
+ * How one layer is laid over another.
+ *
+ * `over` — the layer covers what is beneath it, in proportion to its opacity.
+ *          A knocked-out area stays knocked out as it fades in.
+ * `add`  — light is added to light and nothing is covered. This is what the
+ *          display physically does, and it is the right way to sum two layers
+ *          that are each fading: a cross-fade that never dips or flares.
+ */
+export type Blend = "over" | "add";

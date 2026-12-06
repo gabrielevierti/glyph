@@ -7,7 +7,7 @@ export declare function chip(g: GlyphRaster, r: Rect, label: string, opts?: {
     gray?: Gray;
 }): void;
 /** A compact on/off switch, with a stroke-only track on transparent displays. */
-export declare function compactToggle(g: GlyphRaster, r: Rect, checked: boolean, opts?: {
+export declare function compactToggle(g: GlyphRaster, r: Rect, checked: boolean | number, opts?: {
     disabled?: boolean;
 }): void;
 /** Checkbox with a clear, scalable check mark. */

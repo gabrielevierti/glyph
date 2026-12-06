@@ -3,6 +3,8 @@
  *
  * The layering, bottom up:
  *   gray/geometry/path   value types and maths, no drawing
+ *   shape                paths as point chains: measuring, trimming, morphing
+ *   animate              values over time: tweens, springs, state, staggering
  *   font                 bitmap atlases: host-independent metrics and coverage
  *   raster               every drawing primitive, supersampled
  *   text/layout          measurement, wrapping, flex-style boxes
@@ -10,6 +12,7 @@
  *   charts/components    things built out of primitives
  *   hud/overlays/        the component library proper: instruments, things
  *   content/inputs       that sit on top, things that fill a screen, controls
+ *   motion               things that move: morphs, entrances, transitions
  *   frame                framebuffer, tiling, Gray4 packing
  *   autolayout           choosing a tiling from measured change
  *   runtime              transport to the G2
@@ -24,6 +27,7 @@ export * from "./gray.js";
 export * from "./font.js";
 export * from "./geometry.js";
 export * from "./path.js";
+export * from "./shape.js";
 export * from "./text.js";
 export * from "./raster.js";
 export * from "./theme.js";
@@ -41,3 +45,4 @@ export * from "./hud.js";
 export * from "./overlays.js";
 export * from "./content.js";
 export * from "./inputs.js";
+export * from "./motion.js";

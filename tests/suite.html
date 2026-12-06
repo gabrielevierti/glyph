@@ -1,4 +1,4 @@
-<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module">
+<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body><script type="module">
 import {
   ChangeRecorder, GlyphFrame, GlyphApp, GlyphRaster, TILE_LAYOUTS, TileDiff,
   auto, column, fitStyle, grow, hashBytes, inkBudget, minContrast, packGray4, row,
@@ -6,6 +6,7 @@ import {
   MAX_IMAGE_CONTAINERS, type as T, loadFontSet
 } from "/src/glyph/index.ts";
 import { screens } from "/src/apps/index.ts";
+import { demos } from "/src/demos/index.ts";
 import { GlyphRuntime, inputFromEventType } from "/src/glyph/runtime.ts";
 import {
   barChart, bulletChart, gaugeChart, heatStrip, lineChart, progressBar, rankChart,
@@ -18,7 +19,7 @@ const results = [];
 window.__results = results;   // visible to the runner even if the suite dies midway
 const ok = (name, pass, detail = "") => results.push({ name, pass, detail });
 const ctx = (frame, now, index = 0) => ({
-  g: frame.raster, now, screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE,
+  g: frame.raster, now, age: now, screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE,
   app: { screens, screenIndex: index, frame, transportStats: null, lastDirtyTiles: 0 }
 });
 
@@ -776,7 +777,42 @@ const inkIn = (px, x0, y0, x1, y1, min = 1) => {
     sparkBars: (g, r, v) => { G.sparkBars(g, r, []); G.sparkBars(g, r, [v, v]); G.sparkBars(g, r, [v, 1, 2], { gap: v }); },
     radarChart: (g, r, v) => { G.radarChart(g, 80, 80, 30, ["a"], []); G.radarChart(g, 80, 80, v, ["a", "b", "c"], [{ values: [v] }], { rings: v }); },
     polarChart: (g, r, v) => { G.polarChart(g, 80, 80, 30, []); G.polarChart(g, 80, 80, v, [v, 1, -1], { max: v, rings: v, labels: ["N"] }); },
-    arrow: (g, r, v) => { g.arrow(10, 10, 10, 10); g.arrow(10, 10, v, v, { stroke: 9 }, v); }
+    arrow: (g, r, v) => { g.arrow(10, 10, 10, 10); g.arrow(10, 10, v, v, { stroke: 9 }, v); },
+    morph: (g, r, v) => {
+      const end = { rect: r, radius: v, draw: (l, b) => l.rect(b, { fill: 9 }) };
+      for (const fit of ["reflow", "crop", "scale"]) {
+        G.morph(g, v, { ...end, fit }, { ...end, rect: { x: v, y: v, width: v, height: v }, fit }, { container: true, fade: [v, v] });
+        G.morph(g, 0.5, { ...end, fit }, { ...end, radius: [v, 2, v, 2], fit }, { knockout: false });
+      }
+    },
+    appear: (g, r, v) => {
+      for (const effect of ["fade", "rise", "drop", "left", "right", "scale", "wipe", "iris", "unfold"]) {
+        G.appear(g, r, v, (l) => l.rect(r, { fill: 9 }), { effect, distance: v });
+        G.appear(g, r, 0.5, (l) => l.rect(r, { fill: 9 }), { effect, distance: v, from: "bottom" });
+      }
+    },
+    swap: (g, r, v) => {
+      const d = (l, b) => l.rect(b, { fill: 9 });
+      G.swap(g, r, v, d, d, { direction: v }); G.swap(g, r, 0.5, d, d, { effect: "fade" }); G.swap(g, r, 0.5, d, d, { axis: "y", direction: v });
+    },
+    drawOn: (g, r, v) => { G.drawOn(g, new G.GlyphPath(), v); G.drawOn(g, G.parsePath("M0 0L10 10"), v, v, v, v, { width: v }); G.drawOn(g, new G.GlyphPath().moveTo(v, v).lineTo(1, 1).quadTo(v, 2, 3, v), 0.5); },
+    iconDrawOn: (g, r, v) => { G.iconDrawOn(g, "check", v, 50, 50, v); G.iconDrawOn(g, "no-such-icon", 0.5, 50, 50); },
+    iconMorph: (g, r, v) => { G.iconMorph(g, "play", "pause", v, 50, 50, v); G.iconMorph(g, "play", "no-such-icon", 0.3, 50, 50); G.iconMorph(g, "nope", "nada", 0.5, v, v); },
+    ripple: (g, r, v) => { G.ripple(g, 80, 80, v, v, { rings: v, width: v }); G.ripple(g, 80, 80, 20, 0.5, { rings: v }); },
+    successMark: (g, r, v) => { G.successMark(g, 80, 80, v, v); G.successMark(g, 80, 80, 40, 0.5, { width: v }); },
+    morphText: (g, r, v) => {
+      G.morphText(g, "", "", v, 20, 20); G.morphText(g, "abc", "", 0.5, v, v, {}, 15, "right", "bottom", { roll: v, stagger: v });
+      G.morphText(g, "a", "wxyz", 0.5, 20, 20, {}, 15, "center", "middle");
+    },
+    odometer: (g, r, v) => { G.odometer(g, r, v, { decimals: v, digits: v }); G.odometer(g, r, 1e30); G.odometer(g, r, -0.5, { decimals: 2, align: "center" }); },
+    transitionFrame: (g, r, v) => {
+      const a = g.layer(40, 20), b = g.layer(40, 20), o = g.layer(40, 20);
+      for (const kind of ["none", "slide", "cover", "reveal", "fade", "zoom", "wipe", "iris", "dissolve", "expand", "collapse", "nonsense"]) {
+        G.transitionFrame(o, a, b, v === 0 ? 0.5 : v, { kind, origin: { x: v, y: v, width: v, height: v }, radius: v, direction: v }, v);
+        G.transitionFrame(o, a, b, 0.5, { kind, axis: "y" }, -1);
+      }
+      a.dispose(); b.dispose(); o.dispose();
+    }
   };
 
   const failures = [];
@@ -797,7 +833,7 @@ const inkIn = (px, x0, y0, x1, y1, min = 1) => {
 
   // And the list above is the whole library: a component added without being
   // added here fails this, rather than quietly going untested.
-  const modules = await Promise.all(["hud", "overlays", "content", "inputs"].map((m) => import(`/src/glyph/${m}.ts`)));
+  const modules = await Promise.all(["hud", "overlays", "content", "inputs", "motion"].map((m) => import(`/src/glyph/${m}.ts`)));
   const drawn = modules.flatMap((m) => Object.entries(m).filter(([, v]) => typeof v === "function").map(([k]) => k));
   const skip = new Set(["formatDuration", "gestureGlyph"]);
   const untested = drawn.filter((name) => !skip.has(name) && !(name in calls));
@@ -966,6 +1002,467 @@ const inkIn = (px, x0, y0, x1, y1, min = 1) => {
   g.arrow(100, 100, 160, 100, { stroke: 15, width: 2 }, 10);
   px = f.toLevels();
   ok("an arrow is widest just behind its tip", inkIn(px, 151, 94, 153, 106, 8) > inkIn(px, 120, 94, 122, 106, 8) && px[100 * 576 + 165] === 0);
+  f.dispose();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 0.6.0 — motion
+// ─────────────────────────────────────────────────────────────────────────────
+
+const M = Glyph;
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+/** Draw on a fresh frame and keep the levels. */
+const shot = (draw, options = {}) => {
+  const f = new GlyphFrame({ supersample: 2, ...options });
+  f.raster.clear(0);
+  draw(f.raster);
+  const px = Uint8Array.from(f.toLevels());
+  f.dispose();
+  return px;
+};
+
+// 31. Easing. Everything that promises to be exact at its two ends rests on
+//     these starting at 0 and finishing at 1.
+{
+  const off = Object.entries(M.ease).filter(([, fn]) => Math.abs(fn(0)) > 1e-6 || Math.abs(fn(1) - 1) > 1e-6).map(([name]) => name);
+  ok("every easing runs from 0 to 1", off.length === 0, off.join(", "));
+  const css = M.cubicBezier(0.25, 0.1, 0.25, 1);          // the CSS `ease` curve
+  ok("cubicBezier matches the CSS curve", Math.abs(css(0.5) - 0.8024) < 0.002 && Math.abs(M.cubicBezier(0, 0, 1, 1)(0.3) - 0.3) < 1e-4, css(0.5).toFixed(4));
+  const stepped = M.steps(4);
+  const seen = new Set();
+  let falling = 0, last = 0;
+  for (let i = 1; i <= 200; i++) { const v = stepped(i / 200); seen.add(v); if (v < last) falling++; last = v; }
+  ok("steps(4) takes exactly four values", seen.size === 4 && falling === 0 && stepped(0) === 0 && stepped(1) === 1, [...seen].join(" "));
+}
+
+// 32. Tweens.
+{
+  const fresh = new M.Tween(3, 300);
+  ok("a tween that has never moved is at rest", fresh.isSettled(0) && fresh.isSettled(50) && fresh.valueAt(50) === 3);
+  // set() used to zero the duration for good, so every later to() was a jump.
+  const t = new M.Tween(0, 300, M.ease.linear).set(5).to(10, 1000);
+  ok("a tween still animates after set()", Math.abs(t.valueAt(1150) - 7.5) < 1e-9 && t.valueAt(1300) === 10, `${t.valueAt(1150)}`);
+  const d = new M.Tween(0, 100, M.ease.linear).to(1, 0, { delay: 200 });
+  ok("a delay holds the value, then releases it",
+     d.valueAt(150) === 0 && Math.abs(d.valueAt(250) - 0.5) < 1e-9 && d.valueAt(300) === 1 && !d.isSettled(150) && d.isSettled(300));
+  const r = new M.Tween(0, 100, M.ease.linear).to(10, 0);
+  r.to(0, 50);                                             // turned round half way
+  ok("a retargeted tween starts from where it is", r.valueAt(50) === 5 && r.valueAt(100) === 2.5 && r.valueAt(150) === 0, `${r.valueAt(50)} ${r.valueAt(100)}`);
+  const a = new M.AngleTween(350, 100, M.ease.linear).toBearing(10, 0);
+  ok("an angle tween takes the short way round", a.valueAt(50) === 360 && a.target === 370, `${a.valueAt(50)}`);
+}
+
+// 33. Springs: closed-form, so a value depends on the time asked about and on
+//     nothing else.
+{
+  const s = new M.Spring(0, { response: 300, damping: 1 }).to(100, 0);
+  let over = 0, back = 0, last = 0;
+  for (let t = 0; t <= 2000; t += 5) { const v = s.valueAt(t); if (v > 100.0001) over++; if (v < last - 1e-9) back++; last = v; }
+  ok("a critically damped spring neither overshoots nor turns back", over === 0 && back === 0, `${over} ${back}`);
+  ok("a spring lands exactly on its target and says so", s.valueAt(2000) === 100 && s.isSettled(2000) && !s.isSettled(100));
+  const b = new M.Spring(0, M.springs.bouncy).to(100, 0);
+  let peak = 0;
+  for (let t = 0; t <= 2000; t += 5) peak = Math.max(peak, b.valueAt(t));
+  ok("an underdamped spring overshoots, and still settles", peak > 105 && b.valueAt(3000) === 100, peak.toFixed(1));
+  // A new target mid-flight keeps position and speed: no jump, no stall.
+  const c = new M.Spring(0, M.springs.smooth).to(100, 0);
+  const before = c.valueAt(80), speed = c.velocityAt(80);
+  c.to(40, 80);
+  ok("a retargeted spring keeps its place and its speed",
+     Math.abs(c.valueAt(80) - before) < 1e-9 && Math.abs(c.velocityAt(80) - speed) < 1e-6 && speed > 0, `${before.toFixed(2)} at ${speed.toFixed(0)}/s`);
+  const p = new M.Spring(0, M.springs.snappy).to(1, 0);
+  const direct = p.valueAt(137);
+  for (let t = 0; t < 137; t += 1) p.valueAt(t);
+  ok("a spring's value depends on the time, not on how often it was asked", p.valueAt(137) === direct);
+  const n = new M.Spring(10, M.springs.snappy);
+  n.nudge(300, 0);
+  let moved = 0;
+  for (let t = 0; t <= 2000; t += 5) moved = Math.max(moved, Math.abs(n.valueAt(t) - 10));
+  ok("a nudged spring moves and comes home", moved > 1 && n.valueAt(3000) === 10 && n.target === 10, moved.toFixed(1));
+}
+
+// 34. Frame demand: what tells the app to keep painting, and to stop.
+{
+  const moving = new M.Tween(0, 100).to(1, 0);
+  ok("reading an unsettled value asks for a frame", M.trackMotion(() => moving.valueAt(50)) === true);
+  ok("reading a settled one does not", M.trackMotion(() => moving.valueAt(200)) === false && M.trackMotion(() => {}) === false);
+  ok("requestFrame asks by hand", M.trackMotion(() => M.requestFrame()) === true);
+  M.requestFrame();                                        // outside a paint: harmless
+  let inner = null;
+  const outer = M.trackMotion(() => { inner = M.trackMotion(() => moving.valueAt(50)); });
+  ok("a paint inside a paint reports to both", inner === true && outer === true);
+  let value = -1, staggered = -1, off = false;
+  const busy = M.trackMotion(() => { value = moving.valueAt(50); staggered = M.stagger(3, 10); off = M.motionIsOff(); }, true);
+  ok("with motion off every value is already where it is going", value === 1 && staggered === 1 && off && busy === false && !M.motionIsOff());
+}
+
+// 35. State, visibility, choreography.
+{
+  const st = new M.StateTransition("a", 100, M.ease.linear);
+  ok("a state at rest is both ends of itself", st.at(0).from === "a" && st.at(0).to === "a" && st.at(0).t === 1 && st.isSettled(0));
+  st.go("b", 1000);
+  const mid = st.at(1040);
+  ok("a change knows where from, where to and how far", mid.from === "a" && mid.to === "b" && Math.abs(mid.t - 0.4) < 1e-9 && st.state === "b" && st.previous === "a");
+  st.go("a", 1040);                                        // a change of mind, 40% of the way there
+  const back = st.at(1040);
+  ok("turning back retraces from where it had got to", back.from === "b" && back.to === "a" && Math.abs(back.t - 0.6) < 1e-9, `${back.t}`);
+  ok("…and takes only as long as there is to undo", st.isSettled(1081) && !st.isSettled(1070));
+
+  const v = new M.Visibility(true, { in: 100, out: 50, easing: M.ease.linear });
+  v.hide(0);
+  ok("something leaving is drawn until it has left", v.isVisible(25) && Math.abs(v.value(25) - 0.5) < 1e-9 && !v.isVisible(60) && !v.shown);
+  v.show(100);
+  ok("…and something arriving, from the moment it starts", v.isVisible(100) && v.value(100) === 0 && v.value(200) === 1);
+
+  const order = [0, 1, 2, 3].map((i) => M.stagger(i, 120, { each: 50, duration: 100, easing: M.ease.linear }));
+  ok("staggered items start in turn", order[0] === 1 && Math.abs(order[1] - 0.7) < 1e-9 && Math.abs(order[2] - 0.2) < 1e-9 && order[3] === 0, order.join(" "));
+  ok("no clock at all is the settled picture", M.stagger(5, undefined) === 1 && M.stagger(5, NaN) === 1);
+  ok("interval picks out a stretch of progress", M.interval(0.5, 0.25, 0.75) === 0.5 && M.interval(0.1, 0.25, 0.75) === 0 && M.interval(0.9, 0.25, 0.75) === 1);
+  const frames = M.keyframes([[0, 0], [0.5, 10], [1, 4]]);
+  ok("keyframes pass through their stops", frames(0) === 0 && frames(0.25) === 5 && frames(0.5) === 10 && frames(0.75) === 7 && frames(1) === 4 && frames(2) === 4);
+  const week = [1, 2, 3, 4, 5, 6, 7], day = Array.from({ length: 24 }, (_, i) => i);
+  const half = M.lerpValues(week, day, 0.5);
+  ok("series of different lengths meet in the middle",
+     half.length === 24 && Math.abs(half[0] - 0.5) < 1e-9 && Math.abs(half[23] - 15) < 1e-9 && same(M.lerpValues(week, day, 0), week) && same(M.lerpValues(week, day, 1), day));
+  ok("rects and corners interpolate",
+     M.lerpRect({ x: 0, y: 0, width: 10, height: 10 }, { x: 10, y: 20, width: 30, height: 50 }, 0.5).height === 30 && M.lerpCorners(4, [8, 8, 0, 0], 0.5).join() === "6,6,2,2");
+}
+
+// 36. Paths as chains of points: measured, cut, walked along.
+{
+  const loop = M.contours(M.parsePath("O12 12 9"));
+  ok("a circle is one closed contour of the right length", loop.length === 1 && loop[0].closed && Math.abs(loop[0].length - 2 * Math.PI * 9) < 0.2, loop[0]?.length.toFixed(2));
+  const square = M.parsePath("M5 5H19V19H5Z");
+  ok("a closed square measures all four sides", M.pathLength(square) === 56 && M.contours(square)[0].closed);
+  ok("separate strokes are separate contours", M.contours(M.iconPath("sun")).length === 9 && M.contours(M.iconPath("pause")).length === 2);
+  ok("the whole of a path is the path itself", M.trimPath(square, 0, 1) === square && M.trimPath(square, 0.4, 0.4).commands.length === 0);
+  ok("half a path is half as long", Math.abs(M.pathLength(M.trimPath(square, 0, 0.5)) - 28) < 1e-6);
+  const two = M.parsePath("M0 0H10 M0 5H30");
+  const seq = M.trimPath(two, 0, 0.25), tog = M.trimPath(two, 0, 0.25, { mode: "together" });
+  ok("trimming runs along the strokes in order, or along all of them at once",
+     M.contours(seq).length === 1 && M.pathLength(seq) === 10 && M.contours(tog).length === 2 && M.pathLength(tog) === 10);
+  const line = M.parsePath("M0 0H10V10");
+  const a = M.pointAt(line, 0.25), b = M.pointAt(line, 0.75), end = M.pointAt(line, 1);
+  ok("a point on a path knows where it is and which way it faces",
+     a.x === 5 && a.y === 0 && a.angle === 0 && b.x === 10 && b.y === 5 && Math.abs(b.angle - Math.PI / 2) < 1e-9 && end.x === 10 && end.y === 10);
+}
+
+// 37. One shape turning into another.
+{
+  const path = (name) => M.iconPath(name);
+  const morph = new M.PathMorph(path("play"), path("pause"));
+  ok("a shape morph at rest is the shape itself", morph.at(0) === path("play") && morph.at(1) === path("pause") && morph.at(-1) === path("play"));
+  ok("a triangle splits into both bars", M.contours(morph.at(0.5)).length === 2);
+  ok("a sun's rays draw back one by one rather than tangling", M.contours(new M.PathMorph(path("sun"), path("moon")).at(0.5)).length === 9);
+  // Half way from a circle to a square, every point is somewhere between the two.
+  const blend = new M.PathMorph(M.parsePath("O12 12 8"), M.parsePath("M4 4H20V20H4Z")).at(0.5);
+  const radii = blend.commands.filter((c) => c.op !== "Z").map((c) => Math.hypot(c.x - 12, c.y - 12));
+  ok("a circle on its way to a square stays between them",
+     radii.length >= 16 && Math.min(...radii) > 7.8 && Math.max(...radii) < 9.9 && blend.commands.at(-1).op === "Z",
+     `${Math.min(...radii).toFixed(2)}..${Math.max(...radii).toFixed(2)}`);
+  const names = M.iconNames();
+  const bad = [];
+  for (let i = 0; i < names.length; i += 5) {
+    const from = names[i], to = names[(i * 13 + 5) % names.length];
+    const shape = M.morphPath(path(from), path(to), 0.37);
+    if (shape.commands.length < 2 || shape.commands.some((c) => Object.values(c).some((v) => typeof v === "number" && !Number.isFinite(v)))) bad.push(`${from}>${to}`);
+  }
+  ok("any icon can turn into any other", bad.length === 0, bad.join(", "));
+  ok("a shape can grow out of nothing",
+     M.contours(new M.PathMorph(new M.GlyphPath(), path("check")).at(0.5)).length === 1 && new M.PathMorph(new M.GlyphPath(), new M.GlyphPath()).at(0.5).commands.length === 0);
+}
+
+// 38. Group drawing: several things faded as one.
+{
+  const pair = (l) => { l.rect({ x: 10, y: 10, width: 60, height: 40 }, { fill: 14 }); l.rect({ x: 40, y: 10, width: 60, height: 40 }, { fill: 14 }); };
+  const half = shot((g) => g.group(0.5, pair));
+  ok("a group fades as one thing: nothing doubles where its parts overlap",
+     half[30 * 576 + 20] === 7 && half[30 * 576 + 55] === 7 && half[30 * 576 + 90] === 7, `${half[30 * 576 + 20]} ${half[30 * 576 + 55]}`);
+  const each = shot((g) => { g.rect({ x: 10, y: 10, width: 60, height: 40 }, { fill: 14, alpha: 0.5 }); g.rect({ x: 40, y: 10, width: 60, height: 40 }, { fill: 14, alpha: 0.5 }); });
+  ok("…which fading each shape separately cannot do", each[30 * 576 + 55] > 7, `${each[30 * 576 + 55]}`);
+
+  const draw = (g) => { Glyph.card(g, { x: 20, y: 20, width: 200, height: 90 }, { title: "Mooring", subtitle: "18 m", icon: "anchor" }); };
+  const plain = shot(draw);
+  ok("a group at full strength is exactly a plain draw, and at none is nothing",
+     same(plain, shot((g) => g.group(1, draw))) && inkIn(shot((g) => g.group(0, draw)), 0, 0, 576, 288) === 0);
+  const knocked = shot((g) => { g.rect({ x: 0, y: 0, width: 576, height: 288 }, { fill: 10 }); g.group(0.5, (l) => l.rect({ x: 100, y: 100, width: 80, height: 40 }, { fill: 0 })); });
+  ok("a knock-out fades in with its group", knocked[120 * 576 + 140] === 5 && knocked[50 * 576 + 50] === 10, `${knocked[120 * 576 + 140]}`);
+  const added = shot((g) => { g.group(0.5, draw); g.group(0.5, draw, "add"); });
+  let worst = 0;
+  for (let i = 0; i < plain.length; i++) worst = Math.max(worst, Math.abs(plain[i] - added[i]));
+  ok("two halves, added, make the whole", worst <= 1, `off by ${worst}`);
+  const clipped = shot((g) => g.scoped((s) => {
+    s.clipRect({ x: 0, y: 0, width: 100, height: 288 });
+    s.translate(50, 0);
+    s.group(0.5, (l) => l.rect({ x: 0, y: 100, width: 200, height: 20 }, { fill: 14 }));
+  }));
+  ok("a group keeps the clip and the transform it was drawn under",
+     clipped[110 * 576 + 70] === 7 && clipped[110 * 576 + 30] === 0 && clipped[110 * 576 + 120] === 0);
+
+  // Layers are borrowed and handed back, not made afresh for every group.
+  let made = 0;
+  const f = new GlyphFrame({ createCanvas: (w, h) => { made++; const c = document.createElement("canvas"); c.width = w; c.height = h; return c; } });
+  f.raster.group(0.5, draw);
+  const after = made;
+  for (let i = 0; i < 40; i++) f.raster.group(0.5, (l) => l.group(0.5, draw));
+  ok("group layers are pooled", made - after <= 1, `${made - after} more canvases for 80 groups`);
+  f.dispose();
+
+  const layer = new GlyphRaster({ width: 40, height: 20, transparent: true });
+  layer.rect({ x: 0, y: 0, width: 20, height: 20 }, { fill: 12, alpha: 0.5 });
+  const levels = layer.toLevels();
+  ok("a see-through layer resolves as it would look over nothing", levels[5 * 40 + 5] === 6 && levels[5 * 40 + 30] === 0, `${levels[5 * 40 + 5]}`);
+  layer.dispose();
+}
+
+// 39. The dither screen behind `dissolve`.
+{
+  const a = new GlyphFrame(), b = new GlyphFrame(), out = new GlyphFrame();
+  a.raster.clear(0); a.raster.rect({ x: 0, y: 0, width: 576, height: 288 }, { fill: 4 });
+  b.raster.clear(0); b.raster.rect({ x: 0, y: 0, width: 576, height: 288 }, { fill: 12 });
+  const at = (amount) => { out.raster.clear(0); out.raster.drawRaster(a.raster); out.raster.drawRasterDithered(b.raster, amount); return Uint8Array.from(out.toLevels()); };
+  const third = at(0.3), most = at(0.7);
+  const share = (px) => px.reduce((n, v) => n + (v === 12 ? 1 : 0), 0) / px.length;
+  const blends = (px) => px.reduce((n, v) => n + (v !== 4 && v !== 12 ? 1 : 0), 0);
+  let undone = 0;
+  for (let i = 0; i < third.length; i++) if (third[i] === 12 && most[i] !== 12) undone++;
+  ok("a dither screen passes the share of pixels it is asked to", Math.abs(share(third) - 0.3) < 0.03 && Math.abs(share(most) - 0.7) < 0.03, `${share(third).toFixed(3)}, ${share(most).toFixed(3)}`);
+  ok("…never a blend of the two pictures", blends(third) === 0 && blends(most) === 0, `${blends(third) + blends(most)} blended pixels`);
+  ok("…and a pixel that has changed stays changed", undone === 0 && same(at(0), a.toLevels()) && same(at(1), b.toLevels()), `${undone}`);
+  a.dispose(); b.dispose(); out.dispose();
+}
+
+// 40. The wrappers are exact at their ends: an animation that has finished
+//     leaves the pixels a screen that never animated would have.
+{
+  const card = (g, r) => Glyph.card(g, r, { title: "Mooring", subtitle: "Portofino · 18 m", icon: "anchor" });
+  const pill = (g, r) => { g.roundRect(r, 13, { stroke: 9, width: 1 }); g.text("14:32", r.x + 12, r.y + r.height / 2, T.numeral, 15, "left", "middle"); };
+  const A = { rect: { x: 220, y: 20, width: 120, height: 26 }, radius: 13, draw: pill };
+  const B = { rect: { x: 100, y: 60, width: 320, height: 120 }, radius: 12, draw: card };
+  ok("a morph at rest is the component, pixel for pixel",
+     same(shot((g) => M.morph(g, 0, A, B)), shot((g) => pill(g, A.rect))) && same(shot((g) => M.morph(g, 1, A, B)), shot((g) => card(g, B.rect))));
+  let stray = 0, between = 0;
+  for (const fit of ["reflow", "crop", "scale"]) {
+    for (const t of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+      let box;
+      const px = shot((g) => { box = M.morph(g, t, { ...A, fit }, { ...B, fit }); });
+      stray += inkIn(px, 0, 0, 576, 288) - inkIn(px, box.x - 1, box.y - 1, box.x + box.width + 1, box.y + box.height + 1);
+      if (box.width > A.rect.width - 1 && box.width < B.rect.width + 1 && box.y >= A.rect.y && box.y <= B.rect.y) between++;
+    }
+  }
+  ok("a morph in flight stays inside its own box", stray === 0 && between === 15, `${stray} stray pixels, ${between}/15 boxes between the two`);
+  const mid = shot((g) => M.morph(g, 0.4, { ...A, draw: () => {} }, { ...B, draw: () => {} }, { container: { stroke: 12 } }));
+  ok("the outline a morph draws itself does not dim on the way", mid.reduce((m, v) => Math.max(m, v), 0) >= 6);
+
+  const r = { x: 200, y: 100, width: 160, height: 80 };
+  const item = (g) => card(g, r);
+  const plain = shot(item);
+  let wrongEnds = 0, escaped = 0, blank = 0;
+  for (const effect of ["fade", "rise", "drop", "left", "right", "scale", "wipe", "iris", "unfold"]) {
+    if (!same(shot((g) => M.appear(g, r, 1, item, { effect })), plain)) wrongEnds++;
+    if (inkIn(shot((g) => M.appear(g, r, 0, item, { effect })), 0, 0, 576, 288) > 0) wrongEnds++;
+    const px = shot((g) => M.appear(g, r, 0.5, item, { effect }));
+    if (inkIn(px, 0, 0, 576, 288) === 0) blank++;
+    escaped += inkIn(px, 0, 0, 576, 288) - inkIn(px, r.x - 12, r.y - 12, r.x + r.width + 12, r.y + r.height + 12);
+  }
+  ok("every entrance starts from nothing and ends on the plain component", wrongEnds === 0, `${wrongEnds}`);
+  ok("…and in between is there, and where it belongs", escaped === 0 && blank === 0, `${escaped} stray, ${blank} blank`);
+
+  const one = (g, b) => g.rect(b, { fill: 15 }), two = (g, b) => g.rect(b, { fill: 6 });
+  const box = { x: 100, y: 100, width: 100, height: 40 };
+  const s0 = shot((g) => M.swap(g, box, 0, one, two)), s1 = shot((g) => M.swap(g, box, 1, one, two)), sh = shot((g) => M.swap(g, box, 0.5, one, two));
+  ok("a swap is the old thing, then both passing, then the new",
+     s0[120 * 576 + 150] === 15 && s1[120 * 576 + 150] === 6 && sh[120 * 576 + 110] === 15 && sh[120 * 576 + 190] === 6 && inkIn(sh, 0, 0, 576, 288) === inkIn(sh, 100, 100, 200, 140));
+
+  ok("an icon morphing or drawing itself ends as the icon",
+     same(shot((g) => M.iconMorph(g, "play", "pause", 0, 100, 100, 48)), shot((g) => Glyph.icon(g, "play", 100, 100, 48)))
+     && same(shot((g) => M.iconMorph(g, "play", "pause", 1, 100, 100, 48)), shot((g) => Glyph.icon(g, "pause", 100, 100, 48)))
+     && same(shot((g) => M.iconDrawOn(g, "check", 1, 100, 100, 48)), shot((g) => Glyph.icon(g, "check", 100, 100, 48)))
+     && inkIn(shot((g) => M.iconDrawOn(g, "check", 0, 100, 100, 48)), 0, 0, 576, 288) === 0);
+
+  const say = (t) => shot((g) => M.morphText(g, "Viale Certosa", "Via Gallarate", t, 40, 40, T.headline, 15));
+  ok("text morphing at rest is the text",
+     same(say(0), shot((g) => g.text("Viale Certosa", 40, 40, T.headline, 15))) && same(say(1), shot((g) => g.text("Via Gallarate", 40, 40, T.headline, 15))));
+  const midText = say(0.5);
+  ok("…and in between is on its own line", inkIn(midText, 0, 0, 576, 288) > 0 && inkIn(midText, 0, 0, 576, 28) + inkIn(midText, 0, 76, 576, 288) === 0);
+
+  const dial = { x: 40, y: 40, width: 200, height: 60 };
+  const meter = (v, o = {}) => shot((g) => M.odometer(g, dial, v, { style: T.numeralLg, ...o }));
+  let w7 = 0, w995 = 0, w100 = 0, wNeg = 0, wide = 0, wider = 0;
+  shot((g) => {
+    w7 = M.odometer(g, dial, 7, { style: T.numeralLg }); w995 = M.odometer(g, dial, 99.5, { style: T.numeralLg });
+    w100 = M.odometer(g, dial, 100, { style: T.numeralLg }); wNeg = M.odometer(g, dial, -7, { style: T.numeralLg });
+    wide = M.odometer(g, dial, 3, { digits: 4, decimals: 1 }); wider = M.odometer(g, dial, 1234.5, { digits: 4, decimals: 1 });
+  });
+  ok("an odometer on a whole number is at rest", same(meter(7), meter(7.0000000001)) && !same(meter(7), meter(7.5)) && same(meter(NaN), meter(0)));
+  ok("a carry rolls a new wheel in gradually", w100 === w7 * 3 && w995 > w7 * 2 && w995 < w100 && wNeg > w7, `${w7} ${w995} ${w100}`);
+  ok("a turning wheel stays inside its window", inkIn(meter(7.5), 0, 0, 576, 40) + inkIn(meter(7.5), 0, 100, 576, 288) === 0 && inkIn(meter(7), 0, 0, 576, 288) > 0);
+  ok("fixed digits hold an odometer's width", wide === wider && wide > 0, `${wide} ${wider}`);
+}
+
+// 41. Screen transitions.
+{
+  const a = new GlyphFrame(), b = new GlyphFrame(), out = new GlyphFrame();
+  a.raster.clear(0); screens[2].render(ctx(a, 5000, 2));
+  b.raster.clear(0); screens[1].render(ctx(b, 4200, 1));
+  const A = Uint8Array.from(a.toLevels()), B = Uint8Array.from(b.toLevels());
+  const origin = { x: 280, y: 60, width: 260, height: 44 };
+  const kinds = ["none", "slide", "cover", "reveal", "fade", "zoom", "wipe", "iris", "dissolve",
+    { kind: "expand", origin }, { kind: "collapse", origin }, { kind: "slide", axis: "y" }, { kind: "wipe", axis: "y" }];
+  const frame = (kind, t, dir = 1) => { M.transitionFrame(out.raster, a.raster, b.raster, t, kind, dir); return Uint8Array.from(out.toLevels()); };
+  const wrong = [];
+  for (const kind of kinds) {
+    const name = typeof kind === "string" ? kind : `${kind.kind}${kind.axis ?? ""}`;
+    for (const dir of [1, -1]) {
+      if (!same(frame(kind, 0, dir), A)) wrong.push(`${name} at 0`);
+      if (!same(frame(kind, 1, dir), B)) wrong.push(`${name} at 1`);
+      try { for (const t of [0.01, 0.25, 0.5, 0.75, 0.99, NaN, -3, 7]) frame(kind, t, dir); } catch (e) { wrong.push(`${name}: ${e}`); }
+    }
+  }
+  ok("every transition starts on the old screen and ends on the new one, exactly", wrong.length === 0, wrong.slice(0, 4).join("; "));
+
+  const cut = frame("dissolve", 0.5);
+  let mixed = 0;
+  for (let i = 0; i < cut.length; i++) if (cut[i] !== A[i] && cut[i] !== B[i]) mixed++;
+  ok("a dissolve blends no pixel", mixed === 0, `${mixed}`);
+  const fade = frame("fade", 0.5);
+  let off = 0;
+  for (let i = 0; i < fade.length; i++) if (Math.abs(fade[i] - (A[i] + B[i]) / 2) > 1) off++;
+  ok("a fade is the average of the two screens", off === 0, `${off} pixels off`);
+
+  // A wipe is the cheap one: between two frames only the tiles its edge is in change.
+  const tiles = (kind, t) => { M.transitionFrame(out.raster, a.raster, b.raster, t, kind, 1); return out.toFrame().tiles.map((tile) => tile.hash); };
+  const changed = (kind) => { const x = tiles(kind, 0.2), y = tiles(kind, 0.3); return x.filter((h, i) => h !== y[i]).length; };
+  ok("a wipe touches only the tiles its edge is crossing", changed("wipe") === 2 && changed("slide") === 4, `wipe ${changed("wipe")}/4, slide ${changed("slide")}/4`);
+  a.dispose(); b.dispose(); out.dispose();
+}
+
+// 42. The app shell: a clock of your own, transitions per screen and per call,
+//     a way back, and a switch for all of it.
+{
+  let clock = 0;
+  const value = new M.Tween(0, 200);
+  const ages = [];
+  const first = { name: "one", render: ({ g, now, age }) => { ages.push(age); g.rect({ x: 0, y: 0, width: 100, height: 100 }, { fill: 15 }); g.text(String(Math.round(value.valueAt(now) * 100)), 300, 20); } };
+  const second = { name: "two", transition: "fade", render: ({ g, age }) => { ages.push(age); g.rect({ x: 0, y: 0, width: 100, height: 100 }, { fill: 5 }); } };
+  const third = { name: "three", render: ({ g }) => g.text("three", 20, 20) };
+  const app = new GlyphApp({ screens: [first, second, third], clock: () => clock, transitionMs: 100 });
+  app.start(); app.stop();
+  clock = 1000;
+  ok("the app's clock is the one it was given", app.now === 1000);
+  app.paint();
+  app.goto("two");
+  ok("a screen arrives the way it says it does", app.isTransitioning);
+  clock = 1050;
+  const mid = app.paint()[50 * 576 + 50];
+  ok("…and half way through a fade is half way between", mid === 10, `${mid}`);
+  clock = 1101; app.paint();
+  ok("a transition ends", !app.isTransitioning && app.paint()[50 * 576 + 50] === 5);
+  ok("a screen's age starts again when it is entered", ages.at(-1) === 101 && ages.includes(1000), `${ages.at(-1)}`);
+  app.goto("three", { transition: "none" });
+  ok("the call that shows a screen can overrule it", !app.isTransitioning && app.screenIndex === 2);
+
+  app.goto("one", { transition: "none" });
+  app.push("three", { transition: { kind: "expand", origin: { x: 10, y: 10, width: 80, height: 40 } } });
+  ok("push goes somewhere and remembers where from", app.screenIndex === 2 && app.depth === 1 && app.isTransitioning);
+  clock += 1000; app.paint();
+  app.handleInput({ type: "double-tap" });
+  ok("a double tap goes back the way it came", app.screenIndex === 0 && app.depth === 0 && app.isTransitioning);
+  clock += 1000; app.paint();
+  ok("there is nowhere to go back to from the start", app.pop() === false && app.screenIndex === 0);
+
+  app.motion = "off";
+  value.to(1, clock);
+  app.goto("two");
+  const jumped = app.paint();
+  ok("with motion off, screens cut and values land", !app.isTransitioning && app.screenIndex === 1 && jumped[50 * 576 + 50] === 5);
+  app.dispose();
+}
+
+// 43. The loop runs for exactly as long as something is moving. This is the
+//     whole economy of motion on a display that pays for every changed tile.
+{
+  let paints = 0;
+  const slide = new M.Tween(0, 150);
+  const still = { name: "still", render: ({ g, now }) => g.rect({ x: 20 + slide.valueAt(now) * 100, y: 20, width: 20, height: 20 }, { fill: 15 }) };
+  const app = new GlyphApp({ screens: [still], fps: 60, onPaint: () => paints++ });
+  app.start();
+  await new Promise((r) => setTimeout(r, 120));
+  const idle = paints;
+  await new Promise((r) => setTimeout(r, 150));
+  ok("a screen with nothing moving paints once and stops", idle >= 1 && paints === idle, `${idle}, then ${paints - idle} more`);
+  slide.to(1, app.now);
+  app.invalidate();
+  await new Promise((r) => setTimeout(r, 400));
+  const during = paints - idle;
+  await new Promise((r) => setTimeout(r, 200));
+  ok("a tween keeps the loop painting until it settles, then lets it go",
+     during >= 4 && during <= 16 && paints - idle === during, `${during} paints for a 150 ms tween, ${paints - idle - during} after`);
+  app.dispose();
+}
+
+// 44. Components that take a position take a fractional one, so a selection
+//     can be on its way between two places.
+{
+  const seg = (active) => shot((g) => Glyph.segmentedControl(g, { x: 100, y: 100, width: 300, height: 26 }, ["ONE", "TWO", "THREE"], active));
+  const edge = (px) => inkIn(px, 150, 104, 155, 107, 8);
+  ok("a segmented control's selection can stand between two segments", edge(seg(0.5)) > 0 && edge(seg(0)) === 0 && edge(seg(1)) === 0);
+  const sw = (on) => shot((g) => Glyph.toggle(g, 100, 100, on, 40));
+  const thumb = (px) => { let sum = 0, n = 0; for (let x = 104; x < 137; x++) if (px[100 * 576 + x] >= 6) { sum += x; n++; } return n ? sum / n : -1; };
+  ok("a toggle's thumb can be on its way across",
+     same(sw(0), sw(false)) && same(sw(1), sw(true)) && thumb(sw(0.5)) > thumb(sw(false)) + 4 && thumb(sw(0.5)) < thumb(sw(true)) - 4,
+     `${thumb(sw(false)).toFixed(1)} ${thumb(sw(0.5)).toFixed(1)} ${thumb(sw(true)).toFixed(1)}`);
+  const list = (selected) => shot((g) => Glyph.menu(g, { x: 20, y: 20, width: 200, height: 130 }, [{ label: "a" }, { label: "b" }, { label: "c" }], { selected, rowHeight: 26 }));
+  const bar = (px, y0, y1) => inkIn(px, 20, y0, 23, y1, 12);
+  ok("a menu's highlight can be between two rows", bar(list(0.5), 36, 44) > 0 && bar(list(0.5), 22, 28) === 0 && bar(list(0), 22, 28) > 0);
+  const dots = (active) => shot((g) => Glyph.pageDots(g, 100, 100, 3, active));
+  ok("page dots can be between two pages", same(dots(1), dots(1.0)) && !same(dots(0.5), dots(0)) && !same(dots(0.5), dots(1)));
+}
+
+// 45. The demo apps: each one played through its own storyboard on a clock
+//     stepped by hand, which is also how they are filmed.
+{
+  let set = null;
+  try { set = await loadFontSet("/fonts/inter.json"); } catch { /* not built */ }
+  const problems = [];
+  const report = [];
+  for (const demo of demos) {
+    const play = (surface, strict) => {
+      let clock = 0;
+      const app = new GlyphApp({ screens: demo.create(), clock: () => clock, surface, font: strict ? set : null, fontMode: strict ? "bitmap" : "auto" });
+      app.start(); app.stop();
+      const beats = [...demo.script].sort((x, y) => x.at - y.at);
+      let next = 0, ink = 0, hash = 0;
+      for (clock = 0; clock <= demo.length; clock += 50) {
+        while (next < beats.length && beats[next].at <= clock) { const beat = beats[next++]; if ("input" in beat) app.handleInput({ type: beat.input }); }
+        const px = app.paint();
+        let sum = 0;
+        for (let i = 0; i < px.length; i++) sum += px[i];
+        ink = Math.max(ink, sum / (px.length * 15));
+        hash = hashBytes(px);
+      }
+      app.dispose();
+      return { ink, hash };
+    };
+    try {
+      const once = play("outline", false), again = play("outline", false);
+      report.push(`${demo.id} ${(once.ink * 100).toFixed(1)}%`);
+      if (once.hash !== again.hash) problems.push(`${demo.id}: not the same twice`);
+      if (once.ink > inkBudget) problems.push(`${demo.id}: ${(once.ink * 100).toFixed(1)}% ink at its brightest`);
+      play("filled", false);
+      if (set) play("outline", true);
+    } catch (e) { problems.push(`${demo.id}: ${String(e.message ?? e).slice(0, 100)}`); }
+  }
+  ok("every demo plays its storyboard: the same each time, inside the ink budget, from the atlas alone",
+     problems.length === 0, problems.length ? problems.join("; ") : report.join(", "));
+
+  // The capsule at rest reads nothing that moves, so it asks for no frames.
+  const capsule = demos.find((d) => d.id === "capsule").create()[0];
+  const f = new GlyphFrame();
+  const busy = (now) => { f.raster.clear(0); return M.trackMotion(() => capsule.render(ctx(f, now))); };
+  const arrived = busy(2000), showing = busy(3000);
+  busy(5500);
+  ok("a screen at rest asks for no frames; one with something due does", arrived && showing && busy(7000) === false && busy(9000) === false, `${arrived} ${showing}`);
   f.dispose();
 }
 

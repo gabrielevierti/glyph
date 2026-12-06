@@ -2,7 +2,7 @@
 
 Generated from the source by `npm run catalog` — do not edit by hand.
 
-**123 components** and **279 icons**. Every one is imported from `@gabrielevierti/glyph`, takes the raster as its first argument, and draws in both surface styles. Each is shown on a reference screen in the preview (`npm run dev`).
+**134 components** and **279 icons**. Every one is imported from `@gabrielevierti/glyph`, takes the raster as its first argument, and draws in both surface styles. Each is shown on a reference screen in the preview (`npm run dev`).
 
 A trailing `?` marks an optional parameter. `g` is a `GlyphRaster`; `r` and `box` are rects; `cx`, `cy` are a centre. Options and their types are in the source and in your editor's hover.
 
@@ -177,6 +177,24 @@ Line, bar and scatter; parts of a whole; distributions; radial and polar. — `s
 | `sparkBars(g, box, values, opts?)` | Tiny bars with no axes, the newest one bright. |
 | `sparkline(g, box, values, opts?)` | Compact trend line with no axes. |
 | `stackedBar(g, r, segments, opts?)` | Shares of a total along one bar. |
+
+## Motion
+
+One component turning into another, entrances and exits, shapes and text that change, screen transitions. Each takes a progress from 0 to 1 and is exact at both ends. — `src/glyph/motion.ts`
+
+| Component | What it is |
+|---|---|
+| `appear(g, r, t, draw, opts?)` | Bring anything on, or take it off. |
+| `drawOn(g, path, t, x?, y?, scale?, paint?, opts?)` | Stroke a path as though it were being drawn. |
+| `iconDrawOn(g, name, t, cx, cy, size?, gray?, paint?)` | An icon that draws itself, stroke by stroke. |
+| `iconMorph(g, from, to, t, cx, cy, size?, gray?, paint?)` | One icon turning into another: play into pause, a menu into a cross, an arrow into a tick. |
+| `morph(g, t, from, to, opts?)` | One component turning into another: a pill into a card, a button into a dialog, a list row into the screen it opens. |
+| `morphText(g, from, to, t, x, y, style?, gray?, hAlign?, vAlign?, opts?)` | One line of text turning into another. |
+| `odometer(g, r, value, opts?)` | A number on wheels, like a mileage counter. |
+| `ripple(g, cx, cy, radius, t, opts?)` | Rings spreading from a point and fading as they go — the acknowledgement a tap gets when there is no glass under a finger to feel it land. |
+| `successMark(g, cx, cy, size, t, opts?)` | "Done", drawn: a ring closes, then a tick is written inside it. |
+| `swap(g, r, t, from, to, opts?)` | Replace what is in a box with something else — the body under a tab bar, a value that has changed, one step of a wizard for the next. |
+| `transitionFrame(g, from, to, t, transition?, direction?)` | Compose one frame of a transition between two finished pictures. |
 
 ## Icons
 

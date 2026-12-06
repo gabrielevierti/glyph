@@ -89,9 +89,16 @@ export declare function statusBar(g: GlyphRaster, r: Rect, opts?: {
     signal?: number;
     icons?: GlyphIconName[];
 }): void;
-/** One dot per page, the current one bright — where you are in a set of screens. */
+/**
+ * One dot per page, the current one bright — where you are in a set of
+ * screens. `active` may be fractional: half way between two pages, both dots
+ * are half lit.
+ */
 export declare function pageDots(g: GlyphRaster, cx: number, y: number, count: number, active: number): void;
-/** Labelled tabs with an underline under the active one. */
+/**
+ * Labelled tabs with an underline under the active one. `active` may be
+ * fractional, so a tween can slide the underline from one tab to the next.
+ */
 export declare function tabBar(g: GlyphRaster, r: Rect, tabs: string[], active: number): void;
 /** Vertical scroll indicator for lists that overflow. */
 export declare function scrollbar(g: GlyphRaster, r: Rect, offset: number, visible: number, total: number): void;
@@ -116,8 +123,11 @@ export declare function button(g: GlyphRaster, r: Rect, text: string, opts?: {
     primary?: boolean;
     focused?: boolean;
 }): void;
-/** An on/off switch. `x`, `y` are its left edge and vertical centre. */
-export declare function toggle(g: GlyphRaster, x: number, y: number, on: boolean, width?: number): void;
+/**
+ * An on/off switch. `x`, `y` are its left edge and vertical centre. `on` is
+ * true or false — or a number from 0 to 1 for a thumb that is on its way.
+ */
+export declare function toggle(g: GlyphRaster, x: number, y: number, on: boolean | number, width?: number): void;
 /** Transient message strip. */
 export declare function toast(g: GlyphRaster, r: Rect, text: string, opts?: {
     icon?: GlyphIconName;

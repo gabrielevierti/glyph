@@ -1,17 +1,52 @@
 import { GlyphFrame, TileDiff, TILE_QUADRANTS } from "./frame.js";
 import type { FontMode, GlyphRaster } from "./raster.js";
 import type { GlyphFontSet } from "./font.js";
-import { Tween, ease } from "./animate.js";
+import { Tween, ease, trackMotion, type Easing } from "./animate.js";
 import { clamp } from "./geometry.js";
+import { transitionFrame, type TransitionInput, type TransitionKind, type TransitionSpec } from "./motion.js";
 import { safe as SAFE, screen as SCREEN } from "./theme.js";
 import type { GlyphInputEvent, GlyphRuntime, TransportStats } from "./runtime.js";
 import type { CanvasFactory, Rect, SurfaceStyle, TileLayout } from "./types.js";
+
+/** How long each kind of transition runs, as a multiple of the app's `transitionMs`. */
+const PACE: Record<TransitionKind, number> = {
+  none: 0, slide: 1, cover: 1, reveal: 1, fade: 1, zoom: 1.25,
+  wipe: 1.1, iris: 1.4, dissolve: 1.6, expand: 2, collapse: 1.7
+};
+
+/** A transition with its duration and easing filled in. */
+function resolveTransition(input: TransitionInput, baseMs: number): TransitionSpec & { duration: number; easing: Easing } {
+  const spec: TransitionSpec = typeof input === "string" ? { kind: input } : input;
+  const kind: TransitionKind = spec.kind in PACE ? spec.kind : "slide";
+  const duration = spec.duration ?? baseMs * PACE[kind];
+  return {
+    ...spec,
+    kind,
+    duration: Number.isFinite(duration) ? Math.max(0, duration) : 0,
+    easing: spec.easing ?? (kind === "slide" || kind === "fade" || kind === "dissolve" ? ease.inOutCubic : ease.move)
+  };
+}
+
+/** The transition that undoes this one: what going back should look like. */
+function reverseTransition(spec: TransitionSpec): TransitionSpec {
+  const kind: TransitionKind = spec.kind === "expand" ? "collapse" : spec.kind === "collapse" ? "expand"
+    : spec.kind === "cover" ? "reveal" : spec.kind === "reveal" ? "cover" : spec.kind;
+  const reversed: TransitionSpec = { ...spec, kind };
+  if (spec.direction !== undefined) reversed.direction = -spec.direction;
+  return reversed;
+}
 
 export interface RenderContext {
   /** The surface to draw on. */
   g: GlyphRaster;
   /** Milliseconds since the app started. Use this, not Date.now(), for animation. */
   now: number;
+  /**
+   * Milliseconds since this screen was entered. The clock to choreograph an
+   * arrival against: `stagger(i, age)` brings a list in row by row each time
+   * the screen is shown.
+   */
+  age: number;
   /** The full 576x288 surface. */
   screen: Rect;
   /** The surface minus the margin that a badly-fitted waveguide may clip. */
@@ -21,14 +56,31 @@ export interface RenderContext {
 
 export interface Screen {
   name: string;
-  /** Paint one frame. Called only when something has changed, or every tick if `animated`. */
+  /**
+   * Paint one frame. Called when something has changed, for as long as a
+   * motion value it read is still moving, or every tick if `animated`.
+   */
   render(ctx: RenderContext): void;
   /** Return true if the event was handled and should not fall through to the app. */
   onInput?(event: GlyphInputEvent, app: GlyphApp): boolean | void;
-  /** Repaint continuously rather than only on `invalidate()`. */
+  /**
+   * Repaint continuously rather than only on `invalidate()`. For things that
+   * never come to rest — a clock, a sweep, live data. Tweens, springs and
+   * transitions do not need it: reading one that is still moving keeps the
+   * app painting, and it stops by itself when they settle.
+   */
   animated?: boolean;
+  /** How this screen arrives, unless the call that shows it says otherwise. */
+  transition?: TransitionInput;
   onEnter?(app: GlyphApp): void;
   onExit?(app: GlyphApp): void;
+}
+
+export interface GotoOptions {
+  /** 1 for forwards, -1 for back. Defaults to the order of the screens. */
+  direction?: number;
+  /** How to get there. Overrides the screen's own `transition` and the app's. */
+  transition?: TransitionInput;
 }
 
 /** A paint that overran the frame budget. */
@@ -46,8 +98,21 @@ export interface GlyphAppOptions {
   supersample?: number;
   /** Upper bound on repaints per second. */
   fps?: number;
-  /** Slide between screens. Set 0 to switch instantly. */
+  /** How long a screen change takes. Set 0 to switch instantly. */
   transitionMs?: number;
+  /** How screens change when nothing more specific is said. Default `slide`. */
+  transition?: TransitionInput;
+  /**
+   * `off` lands every tween, spring, stagger and transition at once. For a
+   * link too slow to show them, or a wearer who would rather not have them.
+   */
+  motion?: "full" | "off";
+  /**
+   * Milliseconds, from any fixed starting point. Defaults to
+   * `performance.now()`. Supply your own to step time by hand — a test, a
+   * recording, a replay.
+   */
+  clock?: () => number;
   /** How panels and tracks draw themselves. Defaults to `outline`. */
   surface?: SurfaceStyle;
   /** Global output scale, 0..1. */
@@ -86,6 +151,12 @@ export class GlyphApp {
   private lastPaint = 0;
   private readonly interval: number;
   private readonly transitionMs: number;
+  private readonly defaultTransition: TransitionInput;
+  private readonly clock: () => number;
+  private enteredAt = 0;
+  /** Did the last paint read anything that had not settled? */
+  private moving = false;
+  private history: Array<{ index: number; transition: TransitionInput; direction: number }> = [];
   private readonly onPaint?: (levels: Uint8Array, app: GlyphApp) => void;
   private readonly onSlowFrame?: (info: SlowFrame, app: GlyphApp) => void;
   private frameHandle: number | null = null;
@@ -97,7 +168,13 @@ export class GlyphApp {
   // wearer sees for a fifth of a second.
   private fromLayer: GlyphRaster | null = null;
   private toLayer: GlyphRaster | null = null;
-  private transition: { tween: Tween; direction: number } | null = null;
+  private transition: { tween: Tween; direction: number; spec: TransitionSpec } | null = null;
+
+  /**
+   * `off` makes all motion instant: values read during a paint report where
+   * they are going, and screens change with a cut. Can be changed at any time.
+   */
+  motion: "full" | "off";
 
   /** Painted frames per second, averaged. Shown in the dev preview. */
   fps = 0;
@@ -125,13 +202,19 @@ export class GlyphApp {
     if (options.font) this.frame.raster.useFont(options.font, options.fontMode ?? "auto");
     this.interval = 1000 / (options.fps ?? 20);
     this.transitionMs = options.transitionMs ?? 220;
+    this.defaultTransition = options.transition ?? "slide";
+    this.motion = options.motion ?? "full";
+    this.clock = options.clock ?? (() => performance.now());
     this.onPaint = options.onPaint;
     this.onSlowFrame = options.onSlowFrame;
   }
 
   get screen(): Screen { return this.screens[this.index]; }
   get screenIndex(): number { return this.index; }
-  get now(): number { return performance.now() - this.started; }
+  get now(): number { return this.clock() - this.started; }
+
+  /** Is one screen still giving way to another? */
+  get isTransitioning(): boolean { return this.transition !== null; }
 
   /** How panels and tracks draw themselves. Changing it forces a repaint. */
   get surface(): SurfaceStyle { return this.frame.raster.surface; }
@@ -177,29 +260,75 @@ export class GlyphApp {
     return this.runtime?.isConnected ? this.runtime.stats : null;
   }
 
-  goto(target: number | string, direction?: number): void {
+  /**
+   * Show another screen, by position or by name. The second argument is a
+   * direction (1 forwards, -1 back) or `{ direction, transition }`.
+   */
+  goto(target: number | string, options?: number | GotoOptions): void {
     const next = typeof target === "number"
       ? ((target % this.screens.length) + this.screens.length) % this.screens.length
       : this.screens.findIndex((s) => s.name === target);
     if (next < 0 || next === this.index) return;
 
-    const dir = direction ?? (next > this.index ? 1 : -1);
-    if (this.transitionMs > 0) {
+    const o: GotoOptions = typeof options === "number" ? { direction: options } : options ?? {};
+    const dir = o.direction ?? (next > this.index ? 1 : -1);
+    const spec = resolveTransition(
+      o.transition ?? this.screens[next].transition ?? this.defaultTransition, this.transitionMs
+    );
+    if (spec.kind !== "none" && spec.duration > 0 && this.motion !== "off") {
+      // Whatever is on the surface now is what the wearer is looking at — mid
+      // transition included — so that is what the next one starts from.
       const from = this.ensureLayer("from");
       from.clear(0);
       from.drawRaster(this.frame.raster);
       this.ensureLayer("to");
       this.transition = {
-        tween: new Tween(0, this.transitionMs, ease.inOutCubic).to(1, this.now),
-        direction: dir
+        tween: new Tween(0, spec.duration, spec.easing).to(1, this.now),
+        direction: dir,
+        spec
       };
+    } else {
+      this.transition = null;
     }
 
     this.screen.onExit?.(this);
     this.index = next;
+    this.enteredAt = this.now;
     this.screen.onEnter?.(this);
     this.dirty = true;
   }
+
+  /**
+   * Go to a screen and remember where from, so `pop()` can come back. For
+   * anything with depth — a list and the thing a row opens — rather than a
+   * ring of pages.
+   */
+  push(target: number | string, options: GotoOptions = {}): void {
+    const from = this.index;
+    this.goto(target, { direction: 1, ...options });
+    if (this.index === from) return;
+    this.history.push({
+      index: from,
+      transition: options.transition ?? this.screen.transition ?? this.defaultTransition,
+      direction: options.direction ?? 1
+    });
+  }
+
+  /**
+   * Go back to where the last `push()` came from, undoing its transition: a
+   * screen that expanded out of a card collapses back into it. Returns false
+   * if there is nowhere to go back to.
+   */
+  pop(options: GotoOptions = {}): boolean {
+    const entry = this.history.pop();
+    if (!entry) return false;
+    const spec: TransitionSpec = typeof entry.transition === "string" ? { kind: entry.transition } : entry.transition;
+    this.goto(entry.index, { direction: -entry.direction, transition: reverseTransition(spec), ...options });
+    return true;
+  }
+
+  /** How many `push()`es deep the app is. */
+  get depth(): number { return this.history.length; }
 
   private ensureLayer(which: "from" | "to"): GlyphRaster {
     const existing = which === "from" ? this.fromLayer : this.toLayer;
@@ -222,6 +351,7 @@ export class GlyphApp {
     if (this.screen.onInput?.(event, this) === true) { this.dirty = true; return; }
     if (event.type === "tap" || event.type === "scroll-down") this.next();
     else if (event.type === "scroll-up") this.previous();
+    else if (event.type === "double-tap") this.pop();
     this.dirty = true;
   }
 
@@ -230,23 +360,23 @@ export class GlyphApp {
     const startedAt = performance.now();
     const now = this.now;
     const context = (g: GlyphRaster): RenderContext => ({
-      g, now, screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE, app: this
+      g, now, age: now - this.enteredAt, screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE, app: this
     });
 
-    if (this.transition && this.fromLayer && this.toLayer) {
-      const t = clamp(this.transition.tween.valueAt(now), 0, 1);
-      const { direction } = this.transition;
-      this.toLayer.clear(0);
-      this.screen.render(context(this.toLayer));
-      const g = this.frame.raster;
-      g.clear(0);
-      g.drawRaster(this.fromLayer, -direction * SCREEN.width * t, 0);
-      g.drawRaster(this.toLayer, direction * SCREEN.width * (1 - t), 0);
-      if (t >= 1) this.transition = null;
-    } else {
-      this.frame.raster.clear(0);
-      this.screen.render(context(this.frame.raster));
-    }
+    // Anything read in here that has not settled asks for another frame; when
+    // nothing does, the loop goes back to waiting for `invalidate()`.
+    this.moving = trackMotion(() => {
+      if (this.transition && this.fromLayer && this.toLayer) {
+        const t = clamp(this.transition.tween.valueAt(now), 0, 1);
+        this.toLayer.clear(0);
+        this.screen.render(context(this.toLayer));
+        transitionFrame(this.frame.raster, this.fromLayer, this.toLayer, t, this.transition.spec, this.transition.direction);
+        if (t >= 1) this.transition = null;
+      } else {
+        this.frame.raster.clear(0);
+        this.screen.render(context(this.frame.raster));
+      }
+    }, this.motion === "off");
 
     const levels = this.frame.toLevels();
     const frame = this.frame.toFrame(levels);
@@ -310,7 +440,7 @@ export class GlyphApp {
     // not wait a whole further interval.
     if (now - this.lastPaint < this.interval - 1) return;
 
-    const animating = this.screen.animated === true || this.transition !== null;
+    const animating = this.screen.animated === true || this.transition !== null || this.moving;
     if (!this.dirty && !animating) return;
 
     const delta = now - this.lastPaint;
@@ -323,7 +453,8 @@ export class GlyphApp {
   start(): void {
     if (this.running) return;
     this.running = true;
-    this.started = performance.now();
+    this.started = this.clock();
+    this.enteredAt = 0;
     this.lastPaint = performance.now() - this.interval;
     this.screen.onEnter?.(this);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);

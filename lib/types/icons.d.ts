@@ -1,3 +1,4 @@
+import { GlyphPath } from "./path.js";
 import type { Gray, Paint } from "./types.js";
 import type { GlyphRaster } from "./raster.js";
 /**
@@ -8,6 +9,12 @@ import type { GlyphRaster } from "./raster.js";
  */
 export declare const iconPaths: Record<string, string>;
 export type GlyphIconName = keyof typeof iconPaths | (string & {});
+/**
+ * An icon's outline as a path on its 24×24 grid, or null if there is no icon
+ * of that name. For anything that wants the shape rather than a drawing of it:
+ * trimming it, morphing it, clipping to it.
+ */
+export declare function iconPath(name: GlyphIconName): GlyphPath | null;
 /** Add or override an icon at runtime. Path data is on the same 24x24 grid. */
 export declare function registerIcon(name: string, d: string): void;
 export declare function hasIcon(name: string): boolean;

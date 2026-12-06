@@ -2,6 +2,8 @@ import { icon } from "./icons.js";
 import { fitStyle, truncate } from "./text.js";
 import { bearingToAngle, bottom, centerX, centerY, clamp, inset, polar, right } from "./geometry.js";
 import { gray as G, isOutline, radius as R, space as S, type as T } from "./theme.js";
+import { clampGray } from "./gray.js";
+import { finite, unit } from "./util.js";
 import type { GlyphIconName } from "./icons.js";
 import type { GlyphRaster } from "./raster.js";
 import type { Corners, Gray, HAlign, Rect, TextStyle } from "./types.js";
@@ -280,26 +282,40 @@ export function statusBar(
   if (opts.time) { g.text(opts.time, x - 4, cy, T.numeral, G.primary, "right", "middle"); }
 }
 
-/** One dot per page, the current one bright — where you are in a set of screens. */
+/** A level part-way between two, for a state that is part-way between two. */
+function between(from: Gray, to: Gray, k: number): Gray {
+  return clampGray(from + (to - from) * k);
+}
+
+/**
+ * One dot per page, the current one bright — where you are in a set of
+ * screens. `active` may be fractional: half way between two pages, both dots
+ * are half lit.
+ */
 export function pageDots(g: GlyphRaster, cx: number, y: number, count: number, active: number): void {
   const gap = 9;
   const startX = cx - ((count - 1) * gap) / 2;
   for (let i = 0; i < count; i++) {
-    if (i === active) g.circle(startX + i * gap, y, 2.6, { fill: G.max });
-    else g.circle(startX + i * gap, y, 2.2, { fill: G.border });
+    const on = unit(1 - Math.abs(active - i));
+    g.circle(startX + i * gap, y, 2.2 + 0.4 * on, { fill: between(G.border, G.max, on) });
   }
 }
 
-/** Labelled tabs with an underline under the active one. */
+/**
+ * Labelled tabs with an underline under the active one. `active` may be
+ * fractional, so a tween can slide the underline from one tab to the next.
+ */
 export function tabBar(g: GlyphRaster, r: Rect, tabs: string[], active: number): void {
   if (tabs.length === 0) return;
   const w = r.width / tabs.length;
+  const pos = finite(active, -1);
   tabs.forEach((tab, i) => {
     const cx = r.x + i * w + w / 2;
-    const on = i === active;
-    g.text(tab, cx, centerY(r) - 2, T.micro, on ? G.max : G.disabled, "center", "middle");
-    if (on) g.roundRect({ x: cx - 12, y: bottom(r) - 4, width: 24, height: 2 }, 1, { fill: G.max });
+    g.text(tab, cx, centerY(r) - 2, T.micro, between(G.disabled, G.max, unit(1 - Math.abs(pos - i))), "center", "middle");
   });
+  if (pos >= 0 && pos <= tabs.length - 1) {
+    g.roundRect({ x: r.x + pos * w + w / 2 - 12, y: bottom(r) - 4, width: 24, height: 2 }, 1, { fill: G.max });
+  }
 }
 
 /** Vertical scroll indicator for lists that overflow. */
@@ -369,15 +385,20 @@ export function button(
   g.text(text, startX + iconW, centerY(r), T.bodyStrong, fg, "left", "middle");
 }
 
-/** An on/off switch. `x`, `y` are its left edge and vertical centre. */
-export function toggle(g: GlyphRaster, x: number, y: number, on: boolean, width = 32): void {
+/**
+ * An on/off switch. `x`, `y` are its left edge and vertical centre. `on` is
+ * true or false — or a number from 0 to 1 for a thumb that is on its way.
+ */
+export function toggle(g: GlyphRaster, x: number, y: number, on: boolean | number, width = 32): void {
+  const k = typeof on === "number" ? unit(on) : on ? 1 : 0;
   const h = width * 0.56;
+  const thumb = x + h / 2 + (width - h) * k;
   if (isOutline(g)) {
-    g.roundRect({ x, y: y - h / 2, width, height: h }, h / 2, { stroke: on ? G.max : G.border, width: 1 });
-    g.circle(on ? x + width - h / 2 : x + h / 2, y, h / 2 - 3, { fill: on ? G.max : G.disabled });
+    g.roundRect({ x, y: y - h / 2, width, height: h }, h / 2, { stroke: between(G.border, G.max, k), width: 1 });
+    g.circle(thumb, y, h / 2 - 3, { fill: between(G.disabled, G.max, k) });
   } else {
-    g.roundRect({ x, y: y - h / 2, width, height: h }, h / 2, { fill: on ? G.max : G.border });
-    g.circle(on ? x + width - h / 2 : x + h / 2, y, h / 2 - 2.5, { fill: on ? G.off : G.surface });
+    g.roundRect({ x, y: y - h / 2, width, height: h }, h / 2, { fill: between(G.border, G.max, k) });
+    g.circle(thumb, y, h / 2 - 2.5, { fill: between(G.surface, G.off, k) });
   }
 }
 

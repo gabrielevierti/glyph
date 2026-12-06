@@ -1,7 +1,7 @@
 import type { GlyphFontSet } from "./font.js";
 import { GlyphPath } from "./path.js";
 import { type Measurer } from "./text.js";
-import type { Corners, Gray, HAlign, Paint, Point, Rect, RasterOptions, SurfaceStyle, TextStyle, VAlign } from "./types.js";
+import type { Blend, Corners, Gray, HAlign, Paint, Point, Rect, RasterOptions, SurfaceStyle, TextStyle, VAlign } from "./types.js";
 /** One place a glyph was drawn too close in level to what sits behind it. */
 export interface ContrastWarning {
     text: string;
@@ -72,9 +72,14 @@ export declare class GlyphRaster {
     brightness: number;
     /** Text rasterization policy. See `FontMode`. */
     fontMode: FontMode;
+    /** A compositing layer: see-through wherever nothing has been drawn. */
+    readonly transparent: boolean;
     private readonly canvas;
     private readonly makeCanvas;
     private scratch;
+    private pool;
+    private ownsPool;
+    private ditherTiles;
     private fontSet;
     private lintMinDelta;
     private lintRecords;
@@ -147,6 +152,15 @@ export declare class GlyphRaster {
     private stroke;
     private fillAndStroke;
     clear(gray?: Gray): this;
+    /**
+     * Make the surface, or one area of it, see-through again.
+     *
+     * On an ordinary raster that is level 0, the display's own "off". On a
+     * transparent layer it removes what was drawn, so the layer covers nothing
+     * there when it is laid over something else — which is different from
+     * drawing level 0, and is the difference between a hole and a black patch.
+     */
+    erase(r?: Rect): this;
     /** Set a single logical pixel. */
     pixel(x: number, y: number, gray: Gray): this;
     rect(r: Rect, p?: Paint): this;
@@ -205,19 +219,82 @@ export declare class GlyphRaster {
      */
     image(source: CanvasImageSource, r: Rect, opts?: ImageOptions): this;
     /** Compose another raster onto this one. */
-    drawRaster(other: GlyphRaster, x?: number, y?: number, alpha?: number): this;
+    drawRaster(other: GlyphRaster, x?: number, y?: number, alpha?: number, blend?: Blend): this;
+    /**
+     * Compose part of another raster onto this one, stretched or shrunk to fit:
+     * the `from` rect of `other` lands in the `to` rect here. This is how a
+     * picture of something is zoomed, cropped or flown across the screen without
+     * drawing the thing again.
+     */
+    drawRasterRect(other: GlyphRaster, from: Rect, to: Rect, alpha?: number, blend?: Blend): this;
+    /**
+     * Draw several things as one, at reduced strength.
+     *
+     * Passing `alpha` to each primitive is not the same: where two of them
+     * overlap you would see both, and a faded panel would show its own border
+     * through its own text. Here everything `draw` does goes onto a spare layer
+     * first and the layer is laid over the surface once, so a component fades as
+     * a single object — including the area it knocks out underneath itself.
+     *
+     * Transforms and clips in force when you call this apply to the group. At
+     * full strength no layer is used at all and the result is exactly what
+     * drawing directly would give, so an animation that ends at 1 ends on the
+     * same pixels as a screen that never animated.
+     *
+     * The contrast lint does not look inside a group: something half-faded is
+     * low-contrast on purpose.
+     */
+    group(alpha: number, draw: (g: GlyphRaster) => void, blend?: Blend): this;
+    /**
+     * Draw onto a spare layer, then do something with the picture — for when a
+     * group needs more than opacity: stretching it, cropping it, laying it down
+     * twice. `draw` works in this raster's own logical coordinates, without any
+     * transform or clip currently in force; `use` gets the finished layer. The
+     * layer goes back to the pool when `use` returns, so do not keep it.
+     */
+    withLayer(draw: (layer: GlyphRaster) => void, use: (layer: GlyphRaster) => void): this;
+    /**
+     * Lay another raster over this one through a dither screen: `amount` of its
+     * pixels, 0..1, picked by an ordered pattern, the rest left as they are.
+     *
+     * A dissolve made the way this display makes everything else. No pixel is
+     * ever a blend of the two pictures, so nothing goes soft on the way across.
+     * `cell` is the size of one dot of the screen in logical pixels.
+     */
+    drawRasterDithered(other: GlyphRaster, amount: number, cell?: number): this;
+    /** One repeat of an 8×8 ordered screen with `step` of its 64 dots set. */
+    private ditherTile;
+    /**
+     * Take a spare transparent layer the size of this raster. It draws the way
+     * this raster does at the moment it is borrowed, whatever it was used for
+     * last: same surface style, same font, same style observer.
+     */
+    private borrow;
     /**
      * An offscreen raster with the same supersampling — for layers and masks.
      * Inherits surface style, brightness and the installed font, so a layer draws
      * the same way the surface that produced it does.
      */
-    layer(width?: number, height?: number): GlyphRaster;
+    layer(width?: number, height?: number, options?: {
+        transparent?: boolean;
+    }): GlyphRaster;
     private getScratch;
     get element(): HTMLCanvasElement;
     /** Release cached canvases. The raster is unusable afterwards. */
     dispose(): void;
     /** Cap height of the style, useful for optical vertical centring. */
     capHeight(style?: TextStyle): number;
+    /**
+     * How far below the `y` you pass to `text()` the baseline falls, for a given
+     * vertical alignment.
+     *
+     * Together with `capHeight` this says exactly where the ink of a line of
+     * capitals or digits will land — which the style's `leading` does not. A
+     * tight leading shifts the letters within their line box, so "middle" is the
+     * middle of that box and not of the glyphs. Anything that has to clip text
+     * closely, or centre it by eye, wants this number.
+     */
+    baselineOffset(style?: TextStyle, vAlign?: VAlign): number;
     /**
      * Draw a single line of text.
      * `x` is interpreted according to `hAlign`, `y` according to `vAlign`.

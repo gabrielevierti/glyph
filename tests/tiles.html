@@ -20,7 +20,7 @@ const source = {};
 const paint = (frame, screen, index, now) => {
   frame.raster.clear(0);
   screen.render({
-    g: frame.raster, now,
+    g: frame.raster, now, age: now,
     screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE,
     app: { screens, screenIndex: index, frame, transportStats: null, lastDirtyTiles: 0 }
   });

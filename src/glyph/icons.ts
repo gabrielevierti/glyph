@@ -347,6 +347,15 @@ function pathFor(name: string): GlyphPath | null {
   return parsed;
 }
 
+/**
+ * An icon's outline as a path on its 24×24 grid, or null if there is no icon
+ * of that name. For anything that wants the shape rather than a drawing of it:
+ * trimming it, morphing it, clipping to it.
+ */
+export function iconPath(name: GlyphIconName): GlyphPath | null {
+  return pathFor(name);
+}
+
 /** Add or override an icon at runtime. Path data is on the same 24x24 grid. */
 export function registerIcon(name: string, d: string): void {
   iconPaths[name] = d;

@@ -1,4 +1,4 @@
-import type { HAlign, Insets, Point, Rect, Size, VAlign } from "./types.js";
+import type { Corners, HAlign, Insets, Point, Rect, Size, VAlign } from "./types.js";
 export declare function rect(x: number, y: number, width: number, height: number): Rect;
 export declare function insets(top: number, right?: number, bottom?: number, left?: number): Insets;
 export declare const left: (r: Rect) => number;
@@ -37,5 +37,14 @@ export declare const deg: (radians: number) => number;
 export declare const rad: (degrees: number) => number;
 export declare function clamp(v: number, min: number, max: number): number;
 export declare function lerp(a: number, b: number, t: number): number;
+/** A point part-way between two points. */
+export declare function lerpPoint(a: Point, b: Point, t: number): Point;
+/**
+ * A rect part-way between two rects: position and size both travel. The shape
+ * every moving, growing or morphing box passes through on its way.
+ */
+export declare function lerpRect(a: Rect, b: Rect, t: number): Rect;
+/** Corner radii part-way between two sets, each given as one number or four. */
+export declare function lerpCorners(a: Corners, b: Corners, t: number): [number, number, number, number];
 /** Map a value from one range to another, clamped. */
 export declare function remap(v: number, inMin: number, inMax: number, outMin: number, outMax: number): number;

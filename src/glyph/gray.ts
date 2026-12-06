@@ -29,6 +29,18 @@ export function mixGray(a: number, b: number, t: number): number {
 }
 
 /**
+ * A level at reduced strength: `gray` scaled by `alpha`, as a real level.
+ *
+ * The cheap way to fade text and strokes. Sixteen levels means at most fifteen
+ * steps between full and gone, which over a fifth of a second is all a fade
+ * needs — and unlike group opacity it costs no offscreen layer.
+ */
+export function fadeGray(gray: number, alpha: number): Gray {
+  const k = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
+  return clampGray(gray * k);
+}
+
+/**
  * 4x4 ordered (Bayer) dither matrix, normalized to 0..1.
  * Used to render sub-level tones on a display that only has 16 of them.
  */

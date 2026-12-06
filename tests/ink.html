@@ -16,7 +16,7 @@ const measure = (style) => {
     const frame = new GlyphFrame({ supersample: 3, surface: style });
     frame.raster.clear(0);
     screen.render({
-      g: frame.raster, now: CLOCKS[i] ?? 3000,
+      g: frame.raster, now: CLOCKS[i] ?? 3000, age: CLOCKS[i] ?? 3000,
       screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE,
       app: { screens, screenIndex: i }
     });

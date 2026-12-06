@@ -3,7 +3,10 @@ import type { GlyphRaster } from "./raster.js";
 import type { Rect } from "./types.js";
 /** The one way focus is shown on a boxed control: a bright outline standing just off it. */
 export declare function focusRing(g: GlyphRaster, r: Rect, radius?: number, gap?: number): void;
-/** A handful of mutually exclusive options, side by side. */
+/**
+ * A handful of mutually exclusive options, side by side. `active` may be
+ * fractional: give it a tween or a spring and the selection slides across.
+ */
 export declare function segmentedControl(g: GlyphRaster, r: Rect, labels: readonly string[], active: number, opts?: {
     focused?: boolean;
 }): void;
@@ -75,8 +78,11 @@ export declare function keypad(g: GlyphRaster, r: Rect, opts?: {
     pressed?: number;
     gap?: number;
 }): void;
-/** A setting that is on or off: its name, optionally what it does, and a switch. */
-export declare function switchRow(g: GlyphRaster, r: Rect, label: string, on: boolean, opts?: {
+/**
+ * A setting that is on or off: its name, optionally what it does, and a
+ * switch. `on` may be a number from 0 to 1 while the switch is on its way.
+ */
+export declare function switchRow(g: GlyphRaster, r: Rect, label: string, on: boolean | number, opts?: {
     detail?: string;
     icon?: GlyphIconName;
     focused?: boolean;

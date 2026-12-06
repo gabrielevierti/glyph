@@ -3,7 +3,7 @@ import type { GlyphFont, GlyphFontSet } from "./font.js";
 import { GlyphPath } from "./path.js";
 import { cachedMeasurer, fontString, leadingOf, prepare, truncate, wrapClamped, type Measurer } from "./text.js";
 import type {
-  CanvasFactory, Corners, Gray, HAlign, Paint, Point, Rect, RasterOptions,
+  Blend, CanvasFactory, Corners, Gray, HAlign, Paint, Point, Rect, RasterOptions,
   SurfaceStyle, TextStyle, VAlign
 } from "./types.js";
 
@@ -65,6 +65,34 @@ export interface ImageOptions {
  */
 export type FontMode = "auto" | "bitmap" | "canvas";
 
+/** Offscreen layers a raster lends out for group drawing, and takes back. */
+interface LayerPool { free: GlyphRaster[]; all: GlyphRaster[]; }
+
+const unit = (value: number): number => (Number.isFinite(value) ? (value < 0 ? 0 : value > 1 ? 1 : value) : 0);
+
+/**
+ * An 8×8 ordered-dither screen: the order, 0..63, in which its dots switch on.
+ * Built by the usual recursion, so each quadrant is the previous size's
+ * pattern and the dots spread as evenly as 64 of them can.
+ */
+const BAYER8: number[] = (() => {
+  let m = [[0]];
+  for (let size = 1; size < 8; size *= 2) {
+    const next: number[][] = Array.from({ length: size * 2 }, () => new Array<number>(size * 2).fill(0));
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const v = m[y][x] * 4;
+        next[y][x] = v;
+        next[y][x + size] = v + 2;
+        next[y + size][x] = v + 3;
+        next[y + size][x + size] = v + 1;
+      }
+    }
+    m = next;
+  }
+  return m.flat();
+})();
+
 /**
  * The drawing surface.
  *
@@ -92,9 +120,18 @@ export class GlyphRaster {
   /** Text rasterization policy. See `FontMode`. */
   fontMode: FontMode = "auto";
 
+  /** A compositing layer: see-through wherever nothing has been drawn. */
+  readonly transparent: boolean;
+
   private readonly canvas: HTMLCanvasElement;
   private readonly makeCanvas: CanvasFactory;
   private scratch: HTMLCanvasElement | null = null;
+  // Shared between a raster and the same-sized layers made from it, so a
+  // screen, its two transition layers and the groups inside them all draw on
+  // the same few offscreen canvases rather than each keeping its own.
+  private pool: LayerPool | null = null;
+  private ownsPool = true;
+  private ditherTiles = new Map<string, HTMLCanvasElement>();
   private fontSet: GlyphFontSet | null = null;
   private lintMinDelta = 0;
   private lintRecords: ContrastWarning[] | null = null;
@@ -139,6 +176,7 @@ export class GlyphRaster {
     this.scale = options.supersample ?? 2;
     this.surface = options.surface ?? "outline";
     this.brightness = options.brightness ?? 1;
+    this.transparent = options.transparent ?? false;
     this.makeCanvas = options.createCanvas ?? ((w, h) => {
       const c = document.createElement("canvas");
       c.width = w; c.height = h;
@@ -149,7 +187,7 @@ export class GlyphRaster {
     this.canvas.width = this.width * this.scale;
     this.canvas.height = this.height * this.scale;
 
-    const ctx = this.canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+    const ctx = this.canvas.getContext("2d", { alpha: this.transparent, willReadFrequently: true });
     if (!ctx) throw new Error("Glyph: Canvas 2D is unavailable.");
     this.ctx = ctx as CanvasRenderingContext2D;
     this.ctx.scale(this.scale, this.scale);
@@ -157,7 +195,8 @@ export class GlyphRaster {
     if (options.lint) {
       this.enableContrastLint(typeof options.lint === "object" ? options.lint.minDelta : undefined);
     }
-    this.clear(options.background ?? 0);
+    if (this.transparent && options.background === undefined) this.erase();
+    else this.clear(options.background ?? 0);
   }
 
   // ── fonts ────────────────────────────────────────────────────────────────
@@ -347,6 +386,28 @@ export class GlyphRaster {
       this.ctx.globalAlpha = 1;
       this.ctx.fillStyle = grayToCss(gray);
       this.ctx.fillRect(0, 0, this.width, this.height);
+    });
+  }
+
+  /**
+   * Make the surface, or one area of it, see-through again.
+   *
+   * On an ordinary raster that is level 0, the display's own "off". On a
+   * transparent layer it removes what was drawn, so the layer covers nothing
+   * there when it is laid over something else — which is different from
+   * drawing level 0, and is the difference between a hole and a black patch.
+   */
+  erase(r?: Rect): this {
+    return this.scoped(() => {
+      this.ctx.globalAlpha = 1;
+      if (!r) this.ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      const area = r ?? { x: 0, y: 0, width: this.width, height: this.height };
+      if (this.transparent) {
+        this.ctx.clearRect(area.x, area.y, area.width, area.height);
+      } else {
+        this.ctx.fillStyle = grayToCss(0);
+        this.ctx.fillRect(area.x, area.y, area.width, area.height);
+      }
     });
   }
 
@@ -792,12 +853,183 @@ export class GlyphRaster {
   }
 
   /** Compose another raster onto this one. */
-  drawRaster(other: GlyphRaster, x = 0, y = 0, alpha = 1): this {
+  drawRaster(other: GlyphRaster, x = 0, y = 0, alpha = 1, blend: Blend = "over"): this {
     return this.scoped(() => {
-      this.ctx.globalAlpha = alpha;
+      this.ctx.globalAlpha = unit(alpha);
+      this.ctx.globalCompositeOperation = blend === "add" ? "lighter" : "source-over";
       this.ctx.imageSmoothingEnabled = true;
       this.ctx.drawImage(other.element, x, y, other.width, other.height);
     });
+  }
+
+  /**
+   * Compose part of another raster onto this one, stretched or shrunk to fit:
+   * the `from` rect of `other` lands in the `to` rect here. This is how a
+   * picture of something is zoomed, cropped or flown across the screen without
+   * drawing the thing again.
+   */
+  drawRasterRect(other: GlyphRaster, from: Rect, to: Rect, alpha = 1, blend: Blend = "over"): this {
+    if (!(from.width > 0) || !(from.height > 0) || !(to.width > 0) || !(to.height > 0)) return this;
+    return this.scoped(() => {
+      const s = other.scale;
+      this.ctx.globalAlpha = unit(alpha);
+      this.ctx.globalCompositeOperation = blend === "add" ? "lighter" : "source-over";
+      this.ctx.imageSmoothingEnabled = true;
+      this.ctx.imageSmoothingQuality = "high";
+      this.ctx.drawImage(
+        other.element, from.x * s, from.y * s, from.width * s, from.height * s,
+        to.x, to.y, to.width, to.height
+      );
+    });
+  }
+
+  /**
+   * Draw several things as one, at reduced strength.
+   *
+   * Passing `alpha` to each primitive is not the same: where two of them
+   * overlap you would see both, and a faded panel would show its own border
+   * through its own text. Here everything `draw` does goes onto a spare layer
+   * first and the layer is laid over the surface once, so a component fades as
+   * a single object — including the area it knocks out underneath itself.
+   *
+   * Transforms and clips in force when you call this apply to the group. At
+   * full strength no layer is used at all and the result is exactly what
+   * drawing directly would give, so an animation that ends at 1 ends on the
+   * same pixels as a screen that never animated.
+   *
+   * The contrast lint does not look inside a group: something half-faded is
+   * low-contrast on purpose.
+   */
+  group(alpha: number, draw: (g: GlyphRaster) => void, blend: Blend = "over"): this {
+    const strength = unit(alpha);
+    if (strength <= 0) return this;
+    if (strength >= 1 && blend === "over") return this.scoped((g) => draw(g));
+
+    const layer = this.borrow();
+    try {
+      layer.erase();
+      layer.ctx.save();
+      layer.ctx.setTransform(this.ctx.getTransform());
+      try { draw(layer); } finally { layer.ctx.restore(); }
+
+      this.ctx.save();
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.globalAlpha = strength;
+      this.ctx.globalCompositeOperation = blend === "add" ? "lighter" : "source-over";
+      this.ctx.imageSmoothingEnabled = false;
+      this.ctx.drawImage(layer.canvas, 0, 0);
+      this.ctx.restore();
+    } finally {
+      this.pool!.free.push(layer);
+    }
+    return this;
+  }
+
+  /**
+   * Draw onto a spare layer, then do something with the picture — for when a
+   * group needs more than opacity: stretching it, cropping it, laying it down
+   * twice. `draw` works in this raster's own logical coordinates, without any
+   * transform or clip currently in force; `use` gets the finished layer. The
+   * layer goes back to the pool when `use` returns, so do not keep it.
+   */
+  withLayer(draw: (layer: GlyphRaster) => void, use: (layer: GlyphRaster) => void): this {
+    const layer = this.borrow();
+    try {
+      layer.erase();
+      layer.scoped((g) => draw(g));
+      use(layer);
+    } finally {
+      this.pool!.free.push(layer);
+    }
+    return this;
+  }
+
+  /**
+   * Lay another raster over this one through a dither screen: `amount` of its
+   * pixels, 0..1, picked by an ordered pattern, the rest left as they are.
+   *
+   * A dissolve made the way this display makes everything else. No pixel is
+   * ever a blend of the two pictures, so nothing goes soft on the way across.
+   * `cell` is the size of one dot of the screen in logical pixels.
+   */
+  drawRasterDithered(other: GlyphRaster, amount: number, cell = 2): this {
+    const share = unit(amount);
+    if (share <= 0) return this;
+    if (share >= 1) return this.drawRaster(other);
+    const size = Math.max(1, Math.round(cell)) * this.scale;        // device pixels per dot
+    const step = Math.max(1, Math.round(share * 64));
+    const tile = this.ditherTile(size, step);
+
+    const layer = this.borrow();
+    try {
+      const lctx = layer.ctx;
+      lctx.save();
+      lctx.setTransform(1, 0, 0, 1, 0, 0);
+      lctx.globalAlpha = 1;
+      lctx.globalCompositeOperation = "copy";
+      lctx.fillStyle = lctx.createPattern(tile, "repeat") ?? "#fff";
+      lctx.fillRect(0, 0, layer.canvas.width, layer.canvas.height);
+      // Keep the other picture only where the screen has a dot.
+      lctx.globalCompositeOperation = "source-in";
+      lctx.imageSmoothingEnabled = false;
+      lctx.drawImage(other.canvas, 0, 0, layer.canvas.width, layer.canvas.height);
+      lctx.restore();
+
+      this.ctx.save();
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.globalAlpha = 1;
+      this.ctx.globalCompositeOperation = "source-over";
+      this.ctx.imageSmoothingEnabled = false;
+      this.ctx.drawImage(layer.canvas, 0, 0);
+      this.ctx.restore();
+    } finally {
+      this.pool!.free.push(layer);
+    }
+    return this;
+  }
+
+  /** One repeat of an 8×8 ordered screen with `step` of its 64 dots set. */
+  private ditherTile(size: number, step: number): HTMLCanvasElement {
+    const key = `${size}:${step}`;
+    const cached = this.ditherTiles.get(key);
+    if (cached) return cached;
+    const tile = this.makeCanvas(size * 8, size * 8);
+    tile.width = size * 8;
+    tile.height = size * 8;
+    const tctx = tile.getContext("2d");
+    if (!tctx) throw new Error("Glyph: Canvas 2D unavailable for a dither screen.");
+    tctx.fillStyle = "#fff";
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 8; x++) {
+        if (BAYER8[y * 8 + x] < step) tctx.fillRect(x * size, y * size, size, size);
+      }
+    }
+    this.ditherTiles.set(key, tile);
+    return tile;
+  }
+
+  /**
+   * Take a spare transparent layer the size of this raster. It draws the way
+   * this raster does at the moment it is borrowed, whatever it was used for
+   * last: same surface style, same font, same style observer.
+   */
+  private borrow(): GlyphRaster {
+    const pool = (this.pool ??= { free: [], all: [] });
+    let layer = pool.free.pop();
+    if (!layer) {
+      layer = new GlyphRaster({
+        width: this.width, height: this.height, supersample: this.scale,
+        createCanvas: this.makeCanvas, transparent: true
+      });
+      layer.pool = pool;
+      layer.ownsPool = false;
+      pool.all.push(layer);
+    }
+    layer.surface = this.surface;
+    layer.brightness = this.brightness;
+    if (layer.fontSet !== this.fontSet || layer.fontMode !== this.fontMode) layer.useFont(this.fontSet, this.fontMode);
+    layer.styleObserver = this.styleObserver;
+    return layer;
   }
 
   /**
@@ -805,12 +1037,17 @@ export class GlyphRaster {
    * Inherits surface style, brightness and the installed font, so a layer draws
    * the same way the surface that produced it does.
    */
-  layer(width = this.width, height = this.height): GlyphRaster {
+  layer(width = this.width, height = this.height, options: { transparent?: boolean } = {}): GlyphRaster {
     const child = new GlyphRaster({
-      width, height, supersample: this.scale, background: 0,
+      width, height, supersample: this.scale,
+      background: options.transparent ? undefined : 0, transparent: options.transparent,
       createCanvas: this.makeCanvas, surface: this.surface, brightness: this.brightness
     });
     if (this.fontSet) child.useFont(this.fontSet, this.fontMode);
+    if (width === this.width && height === this.height) {
+      child.pool = (this.pool ??= { free: [], all: [] });
+      child.ownsPool = false;
+    }
     return child;
   }
 
@@ -827,6 +1064,14 @@ export class GlyphRaster {
 
   /** Release cached canvases. The raster is unusable afterwards. */
   dispose(): void {
+    if (this.pool && this.ownsPool) {
+      for (const layer of this.pool.all) layer.dispose();
+      this.pool.all.length = 0;
+      this.pool.free.length = 0;
+    }
+    this.pool = null;
+    for (const tile of this.ditherTiles.values()) { tile.width = 0; tile.height = 0; }
+    this.ditherTiles.clear();
     if (this.scratch) { this.scratch.width = 0; this.scratch.height = 0; }
     this.scratch = null;
     this.fontSet = null;
@@ -846,6 +1091,33 @@ export class GlyphRaster {
     const m = this.ctx.measureText("H");
     this.ctx.restore();
     return m.actualBoundingBoxAscent || (style.size ?? 16) * 0.72;
+  }
+
+  /**
+   * How far below the `y` you pass to `text()` the baseline falls, for a given
+   * vertical alignment.
+   *
+   * Together with `capHeight` this says exactly where the ink of a line of
+   * capitals or digits will land — which the style's `leading` does not. A
+   * tight leading shifts the letters within their line box, so "middle" is the
+   * middle of that box and not of the glyphs. Anything that has to clip text
+   * closely, or centre it by eye, wants this number.
+   */
+  baselineOffset(style: TextStyle = {}, vAlign: VAlign = "top"): number {
+    this.styleObserver?.(style);
+    const font = this.faceFor(style);
+    if (font) {
+      const lineHeight = style.leading ?? font.lineHeight;
+      return font.ascent - (vAlign === "top" ? 0 : vAlign === "bottom" ? lineHeight : lineHeight / 2);
+    }
+    this.ctx.save();
+    this.ctx.font = fontString(style);
+    this.ctx.textBaseline = "alphabetic";
+    const cap = this.ctx.measureText("H").actualBoundingBoxAscent || (style.size ?? 16) * 0.72;
+    this.ctx.textBaseline = vAlign === "top" ? "top" : vAlign === "bottom" ? "bottom" : "middle";
+    const above = this.ctx.measureText("H").actualBoundingBoxAscent;
+    this.ctx.restore();
+    return cap - above;
   }
 
   /**
@@ -979,6 +1251,22 @@ export class GlyphRaster {
     const samples = s * s;
     const rowStride = this.width * s * 4;
     const gain = this.brightness / (samples * 17);
+    if (this.transparent) {
+      // A layer on its own: what it would show over an unlit display. Coverage
+      // is in the alpha channel here, so it has to be weighed in.
+      for (let y = 0; y < this.height; y++) {
+        const dstRow = y * this.width;
+        for (let x = 0; x < this.width; x++) {
+          let sum = 0;
+          for (let sy = 0; sy < s; sy++) {
+            let i = (y * s + sy) * rowStride + x * s * 4;
+            for (let sx = 0; sx < s; sx++, i += 4) sum += (src[i] * src[i + 3]) / 255;
+          }
+          dst[dstRow + x] = clampGray(sum * gain);
+        }
+      }
+      return dst;
+    }
     for (let y = 0; y < this.height; y++) {
       const dstRow = y * this.width;
       for (let x = 0; x < this.width; x++) {

@@ -1,4 +1,4 @@
-import type { HAlign, Insets, Point, Rect, Size, VAlign } from "./types.js";
+import type { Corners, HAlign, Insets, Point, Rect, Size, VAlign } from "./types.js";
 
 export function rect(x: number, y: number, width: number, height: number): Rect {
   return { x, y, width, height };
@@ -147,6 +147,31 @@ export function clamp(v: number, min: number, max: number): number {
 
 export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+/** A point part-way between two points. */
+export function lerpPoint(a: Point, b: Point, t: number): Point {
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+}
+
+/**
+ * A rect part-way between two rects: position and size both travel. The shape
+ * every moving, growing or morphing box passes through on its way.
+ */
+export function lerpRect(a: Rect, b: Rect, t: number): Rect {
+  return {
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+    width: a.width + (b.width - a.width) * t,
+    height: a.height + (b.height - a.height) * t
+  };
+}
+
+/** Corner radii part-way between two sets, each given as one number or four. */
+export function lerpCorners(a: Corners, b: Corners, t: number): [number, number, number, number] {
+  const from = typeof a === "number" ? [a, a, a, a] : a;
+  const to = typeof b === "number" ? [b, b, b, b] : b;
+  return [0, 1, 2, 3].map((i) => from[i] + (to[i] - from[i]) * t) as [number, number, number, number];
 }
 
 /** Map a value from one range to another, clamped. */

@@ -1,6 +1,6 @@
 {
   "name": "@gabrielevierti/glyph",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A graphics and UI framework for Even Realities G2 smart glasses.",
   "type": "module",
   "license": "MIT",
@@ -8,7 +8,7 @@
     "type": "git",
     "url": "git+https://github.com/gabrielevierti/glyph.git"
   },
-  "keywords": ["even-realities", "g2", "smart-glasses", "graphics", "ui", "components", "hud", "icons", "framebuffer", "gray4"],
+  "keywords": ["even-realities", "g2", "smart-glasses", "graphics", "ui", "components", "hud", "icons", "animation", "motion", "framebuffer", "gray4"],
   "sideEffects": false,
   "main": "./lib/glyph.js",
   "types": "./lib/types/index.d.ts",
@@ -41,6 +41,7 @@
     "font": "node tools/build-font.mjs",
     "catalog": "node tools/catalog.mjs",
     "bench": "node tools/bench.mjs",
+    "record": "node tools/record.mjs",
     "test:gray-fast": "node --experimental-strip-types tests/gray-fast.mjs",
     "sim": "evenhub-simulator http://localhost:5173",
     "pack": "npm run build:app && evenhub pack",

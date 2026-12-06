@@ -9,6 +9,9 @@ import { screens } from "/src/apps/index.ts";
 // The bitmap atlas keeps them deterministic despite the *machine* — without it
 // these PNGs are a picture of one laptop's font stack.
 const CLOCKS = [4200, 4200, 5000, 3000, 3000, 2000];
+// The motion screens are caught in the middle of a move rather than at rest,
+// where they would look like any other screen.
+const MOMENTS = { "Motion · Easing": 3900, "Motion · Shapes": 4500, "Motion · Transitions": 4500 };
 let fontSet = null;
 try { fontSet = await loadFontSet("/fonts/inter.json"); } catch { /* falls back to canvas text */ }
 window.__font = fontSet ? fontSet.keys().length : 0;
@@ -19,8 +22,9 @@ const rendered = screens.map((screen, i) => {
   const frame = new GlyphFrame({ supersample: 3 });
   if (fontSet) frame.raster.useFont(fontSet);
   frame.raster.clear(0);
+  const at = MOMENTS[screen.name] ?? CLOCKS[i] ?? 3000;
   screen.render({
-    g: frame.raster, now: CLOCKS[i] ?? 3000,
+    g: frame.raster, now: at, age: at,
     screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE,
     app: { screens, screenIndex: i }
   });

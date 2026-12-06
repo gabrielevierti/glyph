@@ -7,9 +7,10 @@
 </head>
 <body>
 <script type="module">
-import { GlyphFrame, familyOf, safe as SAFE, screen as SCREEN } from "/src/glyph/index.ts";
+import { GlyphApp, GlyphFrame, familyOf, safe as SAFE, screen as SCREEN } from "/src/glyph/index.ts";
 import { screens } from "/src/apps/index.ts";
 import { benchScreen } from "/src/apps/bench.ts";
+import { demos } from "/src/demos/index.ts";
 
 /**
  * Builds a bitmap font atlas.
@@ -36,16 +37,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function discover() {
   const seen = new Map();
-  const frame = new GlyphFrame({ supersample: 2 });
-  frame.raster.fontMode = "canvas";
-  frame.raster.observeStyles((style) => {
+  const note = (style) => {
     const family = familyOf(style);
     const weight = Number(style.weight ?? 500);
     const size = Math.round(style.size ?? 16);
     const italic = style.italic ?? false;
     const key = `${family}|${weight}|${size}|${italic ? 1 : 0}`;
     if (!seen.has(key)) seen.set(key, { family, stack: style.font ?? "Inter", weight, size, italic });
-  });
+  };
+  const frame = new GlyphFrame({ supersample: 2 });
+  frame.raster.fontMode = "canvas";
+  frame.raster.observeStyles(note);
 
   const all = [...screens, benchScreen];
   for (const screen of all) {
@@ -55,7 +57,7 @@ function discover() {
         frame.raster.surface = surface;
         try {
           screen.render({
-            g: frame.raster, now,
+            g: frame.raster, now, age: now,
             screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE,
             app: { screens: all, screenIndex: 0, frame, transportStats: null, lastDirtyTiles: 0 }
           });
@@ -67,6 +69,29 @@ function discover() {
   }
   frame.raster.observeStyles(null);
   frame.dispose();
+
+  // The demo apps draw different things as they are used — a timer set, running
+  // and finished are three sets of faces — so each is played through its own
+  // storyboard on a clock stepped by hand, and watched the whole way.
+  for (const demo of demos) {
+    let clock = 0;
+    const app = new GlyphApp({ screens: demo.create(), clock: () => clock });
+    app.frame.raster.fontMode = "canvas";
+    app.frame.raster.observeStyles(note);
+    app.start();
+    app.stop();
+    const beats = [...demo.script].sort((a, b) => a.at - b.at);
+    let next = 0;
+    for (clock = 0; clock <= demo.length; clock += 100) {
+      while (next < beats.length && beats[next].at <= clock) {
+        const beat = beats[next++];
+        if ("input" in beat) app.handleInput({ type: beat.input });
+      }
+      try { app.paint(); } catch (error) { console.warn(`discovery: demo ${demo.id} threw at ${clock}ms`, error); }
+    }
+    app.dispose();
+  }
+
   return [...seen.values()].sort((a, b) =>
     a.family.localeCompare(b.family) || a.weight - b.weight || a.size - b.size);
 }

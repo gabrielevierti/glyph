@@ -1,0 +1,188 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="icon" href="data:,"><style>body{margin:0;background:#070a08}</style></head>
+<body>
+<script type="module">
+import {
+  GlyphApp, GlyphRaster, gestureGlyph, gray as G, grayToRgba, loadFontSet, ripple,
+  screen as SCREEN, type as T
+} from "/src/glyph/index.ts";
+import { demos } from "/src/demos/index.ts";
+import { screens } from "/src/apps/index.ts";
+
+/**
+ * Films a demo, frame by frame.
+ *
+ * Nothing here runs in real time. The app is given a clock that only moves
+ * when this page moves it, so frame 90 of a recording is the picture at
+ * exactly three seconds whatever the machine was doing — the same film every
+ * run, with no dropped or doubled frames. Gestures come from the demo's own
+ * storyboard, the one the preview's autoplay follows.
+ *
+ * The picture is the app's real framebuffer, shown pixel for pixel. The
+ * caption and the gesture markers around it are drawn with Glyph too, on a
+ * second raster, for no better reason than that the type then matches.
+ */
+
+let fontSet = null;
+try { fontSet = await loadFontSet("/fonts/inter.json"); } catch { /* canvas text */ }
+
+const STAGE = { width: 640, height: 360 };            // logical; the film is this at 2×
+const VIEW = { x: 32, y: 30 };                        // where the framebuffer sits on the stage
+const GESTURES = [
+  ["tap", "TAP"], ["double-tap", "DOUBLE TAP"], ["scroll-up", "SCROLL UP"], ["scroll-down", "SCROLL DOWN"]
+];
+const BACKDROP = [7, 10, 8];
+const ACCENT = [143, 220, 178];
+
+function stageFor(demo) {
+  const raster = new GlyphRaster({ width: STAGE.width, height: STAGE.height, supersample: 2 });
+  if (fontSet) raster.useFont(fontSet, "auto");
+  const tinted = new ImageData(STAGE.width, STAGE.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = STAGE.width; canvas.height = STAGE.height;
+  const ctx = canvas.getContext("2d");
+  const gestured = demo.script.some((beat) => "input" in beat);
+  return {
+    canvas,
+    draw({ caption, flashes, clock }) {
+      const g = raster;
+      g.clear(0);
+      g.text("GLYPH", VIEW.x, 15, T.label, 15, "left", "middle");
+      g.text(`·  ${demo.title}`, VIEW.x + g.measure("GLYPH", T.label) + 8, 15, T.label, 9, "left", "middle");
+      g.roundRect({ x: VIEW.x - 1.5, y: VIEW.y - 1.5, width: SCREEN.width + 3, height: SCREEN.height + 3 }, 3, { stroke: 3, width: 1 });
+
+      // The four gestures, along the top: each lights up as the storyboard uses
+      // it. A film with no gestures in it — a reference screen — goes without.
+      let x = VIEW.x + SCREEN.width;
+      for (const [type, label] of gestured ? [...GESTURES].reverse() : []) {
+        const fired = flashes.filter((f) => f.type === type).map((f) => clock - f.at).filter((age) => age >= 0 && age < 900);
+        const age = fired.length ? Math.min(...fired) : Infinity;
+        const lit = age < 900 ? 1 - age / 900 : 0;
+        const width = g.measure(label, T.micro) + 30;
+        const chip = { x: x - width, y: 6, width, height: 18 };
+        g.roundRect(chip, 9, { stroke: Math.round(4 + lit * 11), width: lit > 0 ? 1.5 : 1 });
+        gestureGlyph(g, chip.x + 12, 15, type, Math.round(6 + lit * 9), 12);
+        g.text(label, chip.x + 22, 15, T.micro, Math.round(6 + lit * 9), "left", "middle");
+        if (age < 500) ripple(g, chip.x + 12, 15, 11, age / 500, { rings: 1 });
+        x -= width + 6;
+      }
+
+      // What is being shown, underneath.
+      const row = VIEW.y + SCREEN.height + 20;
+      if (caption) g.text(caption, VIEW.x, row, T.body, 13, "left", "middle");
+      g.text("576 × 288  ·  16 LEVELS", VIEW.x + SCREEN.width, row, T.micro, 6, "right", "middle");
+
+      const levels = g.toLevels();
+      for (let i = 0, j = 0; i < levels.length; i++, j += 4) {
+        const k = levels[i] / 15;
+        tinted.data[j] = BACKDROP[0] + (ACCENT[0] - BACKDROP[0]) * k;
+        tinted.data[j + 1] = BACKDROP[1] + (ACCENT[1] - BACKDROP[1]) * k;
+        tinted.data[j + 2] = BACKDROP[2] + (ACCENT[2] - BACKDROP[2]) * k;
+        tinted.data[j + 3] = 255;
+      }
+      ctx.putImageData(tinted, 0, 0);
+    }
+  };
+}
+
+/** A demo by id — or, as `screen:Name`, one of the reference screens left to run by itself. */
+function find(id, length = 6000) {
+  if (id.startsWith("screen:")) {
+    const screen = screens.find((s) => s.name === id.slice(7));
+    if (!screen) throw new Error(`no reference screen called "${id.slice(7)}" — there are: ${screens.map((s) => s.name).join(", ")}`);
+    return { id, title: screen.name, create: () => [screen], script: [], length };
+  }
+  const demo = demos.find((d) => d.id === id);
+  if (!demo) throw new Error(`no demo called "${id}" — there are: ${demos.map((d) => d.id).join(", ")}`);
+  return demo;
+}
+
+/**
+ * Run one demo through its storyboard. `frame(index, canvas, info)` is called
+ * for every frame, with the framebuffer alone (`bare`) or framed for a film.
+ */
+async function film({ id, fps = 30, bare = false, zoom = 2, length }, frame) {
+  const demo = find(id, length);
+
+  let clock = 0;
+  const view = document.createElement("canvas");
+  view.width = SCREEN.width; view.height = SCREEN.height;
+  const vctx = view.getContext("2d");
+  const image = vctx.createImageData(SCREEN.width, SCREEN.height);
+
+  const app = new GlyphApp({
+    screens: demo.create(), font: fontSet, fps, clock: () => clock,
+    onPaint: (levels) => { image.data.set(grayToRgba(levels)); vctx.putImageData(image, 0, 0); }
+  });
+  app.start();
+  app.stop();                      // entered at time zero; from here the clock is ours
+
+  const out = document.createElement("canvas");
+  out.width = (bare ? SCREEN.width : STAGE.width) * zoom;
+  out.height = (bare ? SCREEN.height : STAGE.height) * zoom;
+  const octx = out.getContext("2d");
+  octx.imageSmoothingEnabled = false;
+  const stage = bare ? null : stageFor(demo);
+
+  const beats = [...demo.script].sort((a, b) => a.at - b.at);
+  const flashes = [];
+  let caption = "";
+  let next = 0;
+  const total = Math.round((demo.length / 1000) * fps);
+  for (let i = 0; i <= total; i++) {
+    clock = (i * 1000) / fps;
+    const inputs = [];
+    while (next < beats.length && beats[next].at <= clock) {
+      const beat = beats[next++];
+      if ("input" in beat) { app.handleInput({ type: beat.input }); flashes.push({ type: beat.input, at: clock }); inputs.push(beat.input); }
+      else caption = beat.caption;
+    }
+    app.paint();
+    if (stage) {
+      stage.draw({ caption, flashes, clock });
+      octx.drawImage(stage.canvas, 0, 0, out.width, out.height);
+      octx.drawImage(view, VIEW.x * zoom, VIEW.y * zoom, SCREEN.width * zoom, SCREEN.height * zoom);
+    } else {
+      octx.drawImage(view, 0, 0, out.width, out.height);
+    }
+    await frame(i, out, { clock, inputs, caption, screen: app.screen.name, total });
+  }
+  app.dispose();
+  return { frames: total + 1, fps, width: out.width, height: out.height };
+}
+
+/** Film to PNG frames, handed to the Node side one at a time. */
+window.__film = (options) => film(options, (index, canvas) => window.__frame(index, canvas.toDataURL("image/png")));
+
+/** A contact sheet instead of a film: every `every`-th frame, labelled. For looking at, not for shipping. */
+window.__sheet = async ({ id, fps = 30, every = 6, cols = 4, from = 0, to = Infinity, length }) => {
+  const shots = [];
+  await film({ id, fps, bare: true, zoom: 1, length }, (index, canvas, info) => {
+    if (info.inputs.length || (index % every === 0)) {
+      if (info.clock < from || info.clock > to) return;
+      const copy = document.createElement("canvas");
+      copy.width = canvas.width; copy.height = canvas.height;
+      copy.getContext("2d").drawImage(canvas, 0, 0);
+      shots.push({ copy, label: `${(info.clock / 1000).toFixed(2)}s  ${info.screen}${info.inputs.length ? "  ← " + info.inputs.join(", ") : ""}` });
+    }
+  });
+  const PAD = 10, GAP = 8, LABEL = 16;
+  const rows = Math.ceil(shots.length / cols);
+  const sheet = document.createElement("canvas");
+  sheet.width = PAD * 2 + cols * SCREEN.width + (cols - 1) * GAP;
+  sheet.height = PAD * 2 + rows * (SCREEN.height + LABEL) + (rows - 1) * GAP;
+  const ctx = sheet.getContext("2d");
+  ctx.fillStyle = "#070a08"; ctx.fillRect(0, 0, sheet.width, sheet.height);
+  shots.forEach((shot, i) => {
+    const x = PAD + (i % cols) * (SCREEN.width + GAP), y = PAD + Math.floor(i / cols) * (SCREEN.height + LABEL + GAP);
+    ctx.fillStyle = "#8fdcb2"; ctx.font = "600 11px Arial, sans-serif";
+    ctx.fillText(shot.label, x + 1, y + 11);
+    ctx.drawImage(shot.copy, x, y + LABEL);
+    ctx.strokeStyle = "#1d2a23"; ctx.strokeRect(x + 0.5, y + LABEL + 0.5, SCREEN.width - 1, SCREEN.height - 1);
+  });
+  return sheet.toDataURL("image/png");
+};
+
+window.__demos = demos.map((d) => ({ id: d.id, title: d.title, length: d.length }));
+window.__ready = true;
+</script></body></html>

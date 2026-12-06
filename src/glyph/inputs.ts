@@ -44,7 +44,10 @@ function rowFocus(g: GlyphRaster, r: Rect): void {
 // Choosing
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** A handful of mutually exclusive options, side by side. */
+/**
+ * A handful of mutually exclusive options, side by side. `active` may be
+ * fractional: give it a tween or a spring and the selection slides across.
+ */
 export function segmentedControl(
   g: GlyphRaster, r: Rect, labels: readonly string[], active: number,
   opts: { focused?: boolean } = {}
@@ -53,23 +56,26 @@ export function segmentedControl(
   const outline = isOutline(g);
   const rad = Math.min(R.md, r.height / 2);
   const w = r.width / labels.length;
+  const pos = finite(active, -2);
   if (!outline) g.roundRect(r, rad, { fill: G.sunken });
   g.roundRect(r, rad, { stroke: G.border, width: 1 });
 
+  // Dividers, except the ones the selection is standing on.
+  for (let i = 1; i < labels.length; i++) {
+    if (Math.abs(pos - (i - 0.5)) >= 1) g.vline(r.x + i * w, r.y + 5, bottom(r) - 5, G.hairline);
+  }
+  if (pos > -1 && pos < labels.length) {
+    const well = inset({ x: r.x + pos * w, y: r.y, width: w, height: r.height }, 2.5);
+    if (outline) g.roundRect(well, Math.max(0, rad - 2), { stroke: G.max, width: 1.2 });
+    else g.roundRect(well, Math.max(0, rad - 2), { fill: G.max });
+  }
   labels.forEach((label, i) => {
     const cell = { x: r.x + i * w, y: r.y, width: w, height: r.height };
-    const on = i === active;
-    if (on) {
-      const well = inset(cell, 2.5);
-      if (outline) g.roundRect(well, Math.max(0, rad - 2), { stroke: G.max, width: 1.2 });
-      else g.roundRect(well, Math.max(0, rad - 2), { fill: G.max });
-    } else if (i > 0 && i - 1 !== active) {
-      g.vline(cell.x, r.y + 5, bottom(r) - 5, G.hairline);
-    }
-    g.text(
-      truncate(g.measure, label, T.label, w - 10), centerX(cell), centerY(cell),
-      T.label, on ? (outline ? G.max : G.off) : G.tertiary, "center", "middle"
-    );
+    const on = unit(1 - Math.abs(pos - i));
+    // In outline mode a label brightens as the selection arrives. On a filled
+    // well it has to turn dark instead, and does so when the well is mostly under it.
+    const level = outline ? Math.round(G.tertiary + (G.max - G.tertiary) * on) : on > 0.5 ? G.off : G.tertiary;
+    g.text(truncate(g.measure, label, T.label, w - 10), centerX(cell), centerY(cell), T.label, level, "center", "middle");
   });
   if (opts.focused) focusRing(g, r, rad);
 }
@@ -341,9 +347,12 @@ export function keypad(
 // Settings rows
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** A setting that is on or off: its name, optionally what it does, and a switch. */
+/**
+ * A setting that is on or off: its name, optionally what it does, and a
+ * switch. `on` may be a number from 0 to 1 while the switch is on its way.
+ */
 export function switchRow(
-  g: GlyphRaster, r: Rect, label: string, on: boolean,
+  g: GlyphRaster, r: Rect, label: string, on: boolean | number,
   opts: { detail?: string; icon?: GlyphIconName; focused?: boolean; disabled?: boolean } = {}
 ): void {
   if (opts.focused) rowFocus(g, r);

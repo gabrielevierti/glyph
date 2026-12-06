@@ -7,6 +7,8 @@ import {
 import { GlyphRuntime } from "./glyph/runtime.js";
 import { benchScreen } from "./apps/bench.js";
 import { screens } from "./apps/index.js";
+import { demos, type Demo } from "./demos/index.js";
+import type { Screen } from "./glyph/index.js";
 
 /**
  * Development harness.
@@ -22,9 +24,16 @@ import { screens } from "./apps/index.js";
 
 const FONT_URL = "/fonts/inter.json";
 
-const allScreens = new URLSearchParams(location.search).has("bench")
-  ? [...screens, benchScreen]
-  : screens;
+const query = new URLSearchParams(location.search);
+const referenceScreens = query.has("bench") ? [...screens, benchScreen] : screens;
+
+/**
+ * What the preview is showing: the reference screens, or one of the demo apps.
+ * A demo's screens are made fresh each time it is chosen or replayed, so it
+ * always starts from its first frame.
+ */
+let demo: Demo | null = demos.find((d) => d.id === query.get("demo")) ?? null;
+let activeScreens: Screen[] = demo ? demo.create() : referenceScreens;
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 root.innerHTML = `
@@ -38,6 +47,15 @@ root.innerHTML = `
         <button data-action="prev" aria-label="Previous screen">‹</button>
         <span id="screen-name">—</span>
         <button data-action="next" aria-label="Next screen">›</button>
+      </div>
+      <div class="group">
+        <label>App
+          <select id="demo">
+            <option value="">reference</option>
+            ${demos.map((d) => `<option value="${d.id}" title="${d.blurb}"${d.id === demo?.id ? " selected" : ""}>${d.title.toLowerCase()}</option>`).join("")}
+          </select>
+        </label>
+        <label class="check" title="Play the demo's storyboard, on a loop"><input type="checkbox" id="autoplay"> Autoplay</label>
       </div>
       <div class="group">
         <label>Tiles
@@ -64,6 +82,7 @@ root.innerHTML = `
         </label>
         <label class="check"><input type="checkbox" id="gridToggle"> Grid</label>
         <label class="check"><input type="checkbox" id="lintToggle"> Lint</label>
+        <label class="check" title="Off lands every tween, spring and transition at once"><input type="checkbox" id="motionToggle" checked> Motion</label>
       </div>
       <div class="group stats">
         <span id="conn" class="dot">offline</span>
@@ -82,6 +101,9 @@ const layoutSelect = document.querySelector<HTMLSelectElement>("#layout")!;
 const zoomSelect = document.querySelector<HTMLSelectElement>("#zoom")!;
 const gridToggle = document.querySelector<HTMLInputElement>("#gridToggle")!;
 const lintToggle = document.querySelector<HTMLInputElement>("#lintToggle")!;
+const motionToggle = document.querySelector<HTMLInputElement>("#motionToggle")!;
+const demoSelect = document.querySelector<HTMLSelectElement>("#demo")!;
+const autoplayToggle = document.querySelector<HTMLInputElement>("#autoplay")!;
 const surfaceSelect = document.querySelector<HTMLSelectElement>("#surface")!;
 const brightnessInput = document.querySelector<HTMLInputElement>("#brightness")!;
 const connLabel = document.querySelector<HTMLSpanElement>("#conn")!;
@@ -106,10 +128,13 @@ let app = createApp();
 
 function createApp(): GlyphApp {
   const instance = new GlyphApp({
-    screens: allScreens,
+    screens: activeScreens,
     tileLayout: currentLayout(),
     supersample: 2,
-    fps: 20,
+    // The reference screens tick at the default rate. The demos are about
+    // motion, so they get a few more frames to show it with.
+    fps: demo ? 30 : 20,
+    motion: motionToggle.checked ? "full" : "off",
     font: fontSet,
     brightness: Number(brightnessInput.value) / 100,
     surface: surfaceSelect.value as SurfaceStyle,
@@ -142,8 +167,8 @@ function createApp(): GlyphApp {
   return instance;
 }
 
-function rebuild(): void {
-  const index = app.screenIndex;
+function rebuild(keepScreen = true): void {
+  const index = keepScreen ? app.screenIndex : 0;
   app.dispose();
   void runtime?.stop();
   runtime = null;
@@ -221,17 +246,96 @@ document.querySelector(".bar")!.addEventListener("click", (event) => {
   if (action === "optimise") void optimiseLayout();
 });
 
-screenCanvas.addEventListener("click", () => app.next());
+motionToggle.addEventListener("change", () => {
+  app.motion = motionToggle.checked ? "full" : "off";
+  app.invalidate();
+});
+
+// ── Gestures ───────────────────────────────────────────────────────────────
+//
+// The glasses have four. Here: click or Enter is a tap, right-click or
+// Backspace a double tap, the wheel or the up and down arrows a scroll. The
+// left and right arrows step through screens directly, which no gesture does —
+// they are for looking around, not for testing an interaction.
+
+screenCanvas.addEventListener("click", () => app.handleInput({ type: "tap" }));
+screenCanvas.addEventListener("contextmenu", (event) => { event.preventDefault(); app.handleInput({ type: "double-tap" }); });
+
+let lastWheel = 0;
+screenCanvas.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  // One gesture per flick, not one per pixel of it.
+  if (Math.abs(event.deltaY) < 4 || performance.now() - lastWheel < 180) return;
+  lastWheel = performance.now();
+  app.handleInput({ type: event.deltaY > 0 ? "scroll-down" : "scroll-up" });
+}, { passive: false });
 
 window.addEventListener("keydown", (event) => {
+  if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
   if (event.key === "ArrowRight" || event.key === " ") { event.preventDefault(); app.next(); }
   if (event.key === "ArrowLeft") { event.preventDefault(); app.previous(); }
   if (event.key === "ArrowDown") { event.preventDefault(); app.handleInput({ type: "scroll-down" }); }
   if (event.key === "ArrowUp") { event.preventDefault(); app.handleInput({ type: "scroll-up" }); }
+  if (event.key === "Enter") { event.preventDefault(); app.handleInput({ type: "tap" }); }
+  if (event.key === "Backspace" || event.key === "Escape") { event.preventDefault(); app.handleInput({ type: "double-tap" }); }
   if (/^[1-9]$/.test(event.key)) app.goto(Number(event.key) - 1);
 });
 
-layoutSelect.addEventListener("change", rebuild);
+// ── Demo apps ──────────────────────────────────────────────────────────────
+
+let playing: ReturnType<typeof setTimeout>[] = [];
+
+function stopAutoplay(): void {
+  for (const timer of playing) clearTimeout(timer);
+  playing = [];
+}
+
+/**
+ * Run the demo's storyboard: its gestures at their times, from a fresh start,
+ * and round again when it ends. The same beats the recorder films.
+ */
+function startAutoplay(): void {
+  stopAutoplay();
+  if (!demo || !autoplayToggle.checked) return;
+  const current = demo;
+  activeScreens = current.create();
+  rebuild(false);
+  for (const beat of current.script) {
+    playing.push(setTimeout(() => {
+      if ("input" in beat) app.handleInput({ type: beat.input });
+      else noteLabel.textContent = beat.caption;
+    }, beat.at));
+  }
+  playing.push(setTimeout(startAutoplay, current.length + 600));
+}
+
+function describeDemo(): void {
+  noteLabel.textContent = demo
+    ? `${demo.blurb}  ·  click or Enter: tap  ·  right-click or Backspace: double tap  ·  wheel or ↑ ↓: scroll`
+    : "reference screens  ·  ← →: step through  ·  ↑ ↓: scroll";
+  autoplayToggle.disabled = !demo;
+}
+
+demoSelect.addEventListener("change", () => {
+  stopAutoplay();
+  demo = demos.find((d) => d.id === demoSelect.value) ?? null;
+  activeScreens = demo ? demo.create() : referenceScreens;
+  const url = new URL(location.href);
+  if (demo) url.searchParams.set("demo", demo.id); else url.searchParams.delete("demo");
+  history.replaceState(null, "", url);
+  rebuild(false);
+  describeDemo();
+  startAutoplay();
+});
+
+autoplayToggle.addEventListener("change", () => {
+  if (autoplayToggle.checked) startAutoplay();
+  else { stopAutoplay(); describeDemo(); }
+});
+
+if (query.has("autoplay")) autoplayToggle.checked = true;
+
+layoutSelect.addEventListener("change", () => rebuild());
 
 /**
  * Measure what actually changes on the current screen, then search every
@@ -254,7 +358,7 @@ async function optimiseLayout(): Promise<void> {
   for (let step = 0; step <= 20; step++) {
     probe.raster.clear(0);
     screen.render({
-      g: probe.raster, now: 4000 + step * 100,
+      g: probe.raster, now: 4000 + step * 100, age: 4000 + step * 100,
       screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE, app
     });
     recorder.observe(probe.toLevels());
@@ -302,8 +406,11 @@ async function loadFont(): Promise<void> {
   } catch {
     noteLabel.textContent = "bitmap font: not built — run `npm run font` for host-independent text";
   }
+  if (demo) describeDemo();
+  startAutoplay();
 }
 
+describeDemo();
 void loadFont();
 
 // ── G2 connection ──────────────────────────────────────────────────────────

@@ -9,6 +9,7 @@ import { hudFlightScreen, hudInstrumentsScreen } from "./hud.js";
 import { overlaysScreen, readingScreen, sheetsScreen } from "./overlays.js";
 import { dataScreen, iconsScreen, moreChartsScreen } from "./data.js";
 import { inputsScreen, mediaScreen } from "./inputs.js";
+import { motionEasingScreen, motionShapesScreen, motionTransitionsScreen } from "./motion.js";
 import type { Screen } from "../glyph/index.js";
 
 /**
@@ -41,5 +42,9 @@ export const screens: Screen[] = [
   moreChartsScreen,
   inputsScreen,
   mediaScreen,
-  iconsScreen
+  iconsScreen,
+  // Motion: easing and springs, things that morph and draw, screen transitions.
+  motionEasingScreen,
+  motionShapesScreen,
+  motionTransitionsScreen
 ];

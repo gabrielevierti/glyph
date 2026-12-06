@@ -135,7 +135,10 @@ export interface MenuItem {
 }
 
 export interface MenuOptions {
-  /** Index of the highlighted row. */
+  /**
+   * Index of the highlighted row. May be fractional: the highlight is drawn
+   * between two rows, so a spring following the selection makes it glide.
+   */
   selected?: number;
   /** Index of the first visible row. Defaults to keeping `selected` in view. */
   offset?: number;
@@ -160,12 +163,19 @@ export function menu(g: GlyphRaster, r: Rect, items: readonly MenuItem[], opts: 
   const overflow = items.length > visible;
   const w = r.width - (overflow ? 8 : 0);
 
+  // The highlight goes down first, wherever the selection is — on a row, or
+  // on its way between two. The row nearest to it is the one drawn as chosen.
+  const at = finite(selected, -1) - offset;
+  if (at > -0.5 && at < Math.min(visible, items.length - offset) - 0.5) {
+    rowHighlight(g, { x: r.x, y: r.y + at * rowH, width: w, height: rowH - 2 });
+  }
+  const chosen = Math.round(finite(selected, -1));
+
   for (let i = 0; i < visible; i++) {
     const item = items[offset + i];
     if (!item) break;
     const row = { x: r.x, y: r.y + i * rowH, width: w, height: rowH - 2 };
-    const on = offset + i === selected;
-    if (on) rowHighlight(g, row);
+    const on = offset + i === chosen;
 
     const cy = centerY(row);
     const fg = item.disabled ? G.disabled : on ? G.max : G.primary;

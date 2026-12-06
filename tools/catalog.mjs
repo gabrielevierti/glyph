@@ -20,7 +20,8 @@ const MODULES = [
   ["overlays", "Overlays and feedback", "Dialogs, sheets, menus, alerts, gesture hints, captions, and ways of saying \"not yet\"."],
   ["content", "Content", "People, messages, tables, schedules, media, and text in motion."],
   ["inputs", "Inputs", "Controls for four gestures and no pointer. Each has a focused state."],
-  ["charts", "Charts", "Line, bar and scatter; parts of a whole; distributions; radial and polar."]
+  ["charts", "Charts", "Line, bar and scatter; parts of a whole; distributions; radial and polar."],
+  ["motion", "Motion", "One component turning into another, entrances and exits, shapes and text that change, screen transitions. Each takes a progress from 0 to 1 and is exact at both ends."]
 ];
 
 /** Split a parameter list on its top-level commas. */
@@ -28,10 +29,13 @@ function splitParams(text) {
   const parts = [];
   let depth = 0;
   let current = "";
+  let previous = "";
   for (const ch of text) {
     if ("([{<".includes(ch)) depth++;
-    else if (")]}>".includes(ch)) depth--;
+    // The `>` of an arrow closes nothing: `draw: (g) => void` is one parameter.
+    else if (")]}>".includes(ch) && !(ch === ">" && previous === "=")) depth--;
     if (ch === "," && depth === 0) { parts.push(current); current = ""; } else current += ch;
+    previous = ch;
   }
   if (current.trim()) parts.push(current);
   return parts.map((p) => p.trim()).filter(Boolean);

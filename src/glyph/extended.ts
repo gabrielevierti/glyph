@@ -14,13 +14,15 @@ export function chip(g: GlyphRaster, r: Rect, label: string, opts: { selected?: 
 }
 
 /** A compact on/off switch, with a stroke-only track on transparent displays. */
-export function compactToggle(g: GlyphRaster, r: Rect, checked: boolean, opts: { disabled?: boolean } = {}): void {
+export function compactToggle(g: GlyphRaster, r: Rect, checked: boolean | number, opts: { disabled?: boolean } = {}): void {
+  // A number is a thumb part-way across: 0 off, 1 on.
+  const k = typeof checked === "number" ? (checked > 0 ? Math.min(1, checked) : 0) : checked ? 1 : 0;
   const h = Math.min(r.height, r.width / 1.8);
   const y = center(r) - h / 2;
-  const c = opts.disabled ? G.disabled : checked ? G.max : G.secondary;
+  const c = opts.disabled ? G.disabled : Math.round(G.secondary + (G.max - G.secondary) * k);
   g.roundRect({ x: r.x, y, width: r.width, height: h }, h / 2, { stroke: c, width: 1 });
   const d = Math.max(2, h - 6);
-  g.circle(r.x + (checked ? r.width - h / 2 : h / 2), center(r), d / 2, { fill: c });
+  g.circle(r.x + h / 2 + (r.width - h) * k, center(r), d / 2, { fill: c });
 }
 
 /** Checkbox with a clear, scalable check mark. */
@@ -74,11 +76,14 @@ export function stepper(g: GlyphRaster, r: Rect, count: number, current: number)
 export function compactTabs(g: GlyphRaster, r: Rect, labels: readonly string[], active: number): void {
   if (!labels.length) return;
   const w = r.width / labels.length;
+  // A fractional index puts the underline between two tabs, for sliding it.
+  const pos = Number.isFinite(active) ? active : -1;
   for (let i = 0; i < labels.length; i++) {
     const x = r.x + i * w;
-    g.textBox(labels[i], { x: x + 3, y: r.y, width: Math.max(0, w - 6), height: Math.max(0, r.height - 3) }, T.caption, i === active ? G.max : G.tertiary, { wrap: false, hAlign: 'center', vAlign: 'middle' });
-    if (i === active) g.hline(x + 4, x + w - 4, r.y + r.height - 1, G.max);
+    const on = Math.max(0, 1 - Math.abs(pos - i));
+    g.textBox(labels[i], { x: x + 3, y: r.y, width: Math.max(0, w - 6), height: Math.max(0, r.height - 3) }, T.caption, Math.round(G.tertiary + (G.max - G.tertiary) * on), { wrap: false, hAlign: 'center', vAlign: 'middle' });
   }
+  if (pos >= 0 && pos <= labels.length - 1) g.hline(r.x + pos * w + 4, r.x + pos * w + w - 4, r.y + r.height - 1, G.max);
 }
 
 /** Toast notification with optional secondary line. */
