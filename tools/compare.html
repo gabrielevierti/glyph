@@ -1,0 +1,322 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="icon" href="data:,"><style>body{margin:0;background:#070a08}</style></head>
+<body>
+<script type="module">
+import {
+  GlyphApp, GlyphRaster, LINKS, gestureGlyph, loadFontSet, rehearse, ripple,
+  screen as SCREEN, type as T
+} from "/src/glyph/index.ts";
+import { demos } from "/src/demos/index.ts";
+
+/**
+ * Films a demo twice at once: as the browser preview paints it, and as the
+ * glasses would show it.
+ *
+ * The top picture is the app with nothing attached, painting every frame. The
+ * bottom one is a second copy of the same app, given the same touches at the
+ * same moments, but talking to `SimulatedGlasses` over a link that takes as
+ * long as the real one was measured to. Both run on one clock that only moves
+ * when this page moves it, so the two are in step frame for frame and a
+ * recording is the same every run.
+ *
+ * The glasses picture is a simulation. Its timing comes from one probe run on
+ * real G2 glasses and from Even's documentation — see docs/TRANSPORT.md — and
+ * the film says so on every frame.
+ */
+
+let fontSet = null;
+try { fontSet = await loadFontSet("/fonts/inter.json", "/fonts/g2-native.json"); } catch { /* canvas text */ }
+
+const STAGE = { width: 640, height: 776 };            // logical; the film is this at 2×
+const TOP = { x: 32, y: 90 };                         // the browser picture
+const BOTTOM = { x: 32, y: 418 };                     // the glasses picture
+const LANE = { x: 32, y: 742, width: 576, height: 12 };
+const BACKDROP = [7, 10, 8];
+const ACCENT = [143, 220, 178];
+const GESTURES = [["tap", "TAP"], ["double-tap", "DOUBLE TAP"], ["scroll-up", "SCROLL UP"], ["scroll-down", "SCROLL DOWN"]];
+
+const kb = (bytes) => bytes >= 1000 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
+
+function describe(link) {
+  if (link.name === "none") return "NO LINK";
+  return `${Math.round(link.imageMs)} MS AN UPDATE + ${(link.bytesPerSecond / 1000).toFixed(link.bytesPerSecond % 1000 ? 1 : 0)} KB/S`;
+}
+
+function find(id) {
+  const demo = demos.find((d) => d.id === id);
+  if (!demo) throw new Error(`no demo called "${id}" — there are: ${demos.map((d) => d.id).join(", ")}`);
+  return demo;
+}
+
+/**
+ * Run a demo both ways. `each` is called once per frame with the two pictures
+ * and everything worth saying about the link at that moment.
+ */
+async function pair({ id, fps = 30, link = "g2", pace = "auto", length }, each) {
+  const demo = find(id);
+  const profile = LINKS[link] ?? LINKS.g2;
+  const beats = [...demo.script].sort((a, b) => a.at - b.at);
+
+  let clock = 0;
+  let next = 0;
+  const browser = new GlyphApp({ screens: demo.create(), font: fontSet, fps, clock: () => clock });
+  browser.start();
+  browser.stop();
+
+  const touches = [];
+  let index = 0;
+  const report = await rehearse({
+    screens: demo.create(), script: demo.script, length: length ?? demo.length, link: profile, fps,
+    app: { font: fontSet, link: { pace } },
+    onTick: async ({ time, glasses, app, runtime, inputs, caption }) => {
+      clock = time;
+      while (next < beats.length && beats[next].at <= time) {
+        const beat = beats[next++];
+        if (beat.input) browser.handleInput({ type: beat.input });
+      }
+      const levels = browser.paint();
+
+      for (const type of inputs) touches.push({ at: time, type, first: null, settled: null });
+      const last = touches[touches.length - 1];
+      if (last) {
+        const since = glasses.log.filter((u) => u.sentAt >= last.at);
+        if (last.first === null && since.length > 0) last.first = since[0].landedAt - last.at;
+        // Answered by the glasses themselves: a list's focus, a text scrolled. Nothing crossed.
+        last.native = since.length > 0 && since.every((u) => u.kind === "native");
+        const linkDone = pace === "auto" ? app.isLinkSettled : app.isIdle;
+        if (last.settled === null && time >= last.at + profile.inputMs + 1000 / fps && runtime && !runtime.busy && linkDone) {
+          last.settled = since.length > 0 ? since[since.length - 1].landedAt - last.at : null;
+          last.changedNothing = since.length === 0;
+        }
+      }
+      const images = glasses.log.filter((u) => u.kind === "image");
+      await each(index++, {
+        time, caption, inputs, touches, link: profile,
+        browser: levels, glasses: glasses.levels,
+        screen: browser.screen.name,
+        crossing: glasses.crossing,
+        log: glasses.log,
+        updates: images.length,
+        texts: glasses.log.filter((u) => u.kind === "text").length,
+        wireBytes: glasses.log.reduce((sum, u) => sum + u.wireBytes, 0),
+        layout: app.frame.tileLayout
+      });
+    }
+  });
+  browser.dispose();
+  return { report, demo, profile };
+}
+
+/** The stage: both pictures, their labels, and the link's running commentary. */
+function stageFor(demo, profile, length) {
+  const raster = new GlyphRaster({ width: STAGE.width, height: STAGE.height, supersample: 2 });
+  if (fontSet) raster.useFont(fontSet, "auto");
+  const tinted = new ImageData(STAGE.width, STAGE.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = STAGE.width; canvas.height = STAGE.height;
+  const ctx = canvas.getContext("2d");
+  const gestured = demo.script.some((beat) => beat.input);
+  const flashes = [];
+
+  return {
+    canvas,
+    draw(info) {
+      const g = raster;
+      const clock = info.time;
+      for (const type of info.inputs) flashes.push({ type, at: clock });
+      g.clear(0);
+
+      g.text("GLYPH", TOP.x, 18, T.label, 15, "left", "middle");
+      g.text(`·  ${demo.title}`, TOP.x + g.measure("GLYPH", T.label) + 8, 18, T.label, 9, "left", "middle");
+      let x = TOP.x + SCREEN.width;
+      for (const [type, label] of gestured ? [...GESTURES].reverse() : []) {
+        const fired = flashes.filter((f) => f.type === type).map((f) => clock - f.at).filter((age) => age >= 0 && age < 900);
+        const age = fired.length ? Math.min(...fired) : Infinity;
+        const lit = age < 900 ? 1 - age / 900 : 0;
+        const width = g.measure(label, T.micro) + 30;
+        const chip = { x: x - width, y: 9, width, height: 18 };
+        g.roundRect(chip, 9, { stroke: Math.round(4 + lit * 11), width: lit > 0 ? 1.5 : 1 });
+        gestureGlyph(g, chip.x + 12, 18, type, Math.round(6 + lit * 9), 12);
+        g.text(label, chip.x + 22, 18, T.micro, Math.round(6 + lit * 9), "left", "middle");
+        if (age < 500) ripple(g, chip.x + 12, 18, 11, age / 500, { rings: 1 });
+        x -= width + 6;
+      }
+
+      // The two pictures, each with what it is.
+      const frame = (at, title, note) => {
+        g.text(title, at.x, at.y - 14, T.label, 13, "left", "middle");
+        g.text(note, at.x + SCREEN.width, at.y - 14, T.micro, 7, "right", "middle");
+        g.roundRect({ x: at.x - 1.5, y: at.y - 1.5, width: SCREEN.width + 3, height: SCREEN.height + 3 }, 3, { stroke: 3, width: 1 });
+      };
+      frame(TOP, "BROWSER PREVIEW", "EVERY FRAME, THE MOMENT IT IS PAINTED");
+      frame(BOTTOM, "ON THE GLASSES · SIMULATED", describe(info.link));
+
+      // What the link is doing, and what the last touch cost.
+      const row = BOTTOM.y + SCREEN.height + 14;
+      const c = info.crossing;
+      if (c) {
+        const done = Math.min(1, Math.max(0, (clock - c.startedAt) / Math.max(1, c.landAt - c.startedAt)));
+        const what = c.kind === "image" ? `IMAGE ${c.name.toUpperCase()} · ${kb(c.wireBytes)}` : c.kind === "page" ? `NEW PAGE · ${kb(c.wireBytes)} OF TEXT` : `TEXT ${c.name.toUpperCase()} · ${kb(c.wireBytes)}`;
+        g.text(what, BOTTOM.x, row, T.micro, 13, "left", "middle");
+        const bar = { x: BOTTOM.x + 170, y: row - 2, width: 84, height: 4 };
+        g.roundRect(bar, 2, { fill: 3 });
+        g.roundRect({ ...bar, width: Math.max(4, bar.width * done) }, 2, { fill: 13 });
+      } else {
+        g.text("LINK IDLE", BOTTOM.x, row, T.micro, 6, "left", "middle");
+      }
+      const touch = info.touches[info.touches.length - 1];
+      if (touch) {
+        const parts = [];
+        if (touch.native) parts.push("MOVED BY THE GLASSES THEMSELVES · 0 MS · NOTHING SENT");
+        else if (touch.first !== null) parts.push(`TOUCH TO GLASSES ${Math.round(touch.first)} MS`);
+        if (!touch.native && touch.settled !== null && touch.settled > (touch.first ?? 0) + 1) parts.push(`COMPLETE ${Math.round(touch.settled)} MS`);
+        if (touch.changedNothing) parts.push("NOTHING TO SEND");
+        const age = clock - touch.at;
+        g.text(parts.join("   ·   "), BOTTOM.x + SCREEN.width, row, T.micro, age < 2600 ? 13 : 7, "right", "middle");
+      }
+
+      // The link, end to end: every update as a block, touches as ticks above.
+      g.rect(LANE, { fill: 1 });
+      const at = (t) => LANE.x + (Math.min(length, Math.max(0, t)) / length) * LANE.width;
+      for (const u of info.log) {
+        if (u.landedAt > clock + 1e-6 || u.kind === "native") continue;
+        const start = u.kind === "page" ? u.landedAt - info.link.rebuildMs : u.landedAt - Math.max(1, u.landedAt - u.sentAt);
+        const from = at(Math.max(start, u.sentAt));
+        // Pictures are full height and bright; words are short; a new page is dim.
+        const tall = u.kind === "text" ? 5 : LANE.height;
+        g.rect({ x: from, y: LANE.y + LANE.height - tall, width: Math.max(1, at(u.landedAt) - from - 0.5), height: tall }, { fill: u.kind === "page" ? 6 : u.kind === "text" ? 10 : 13 });
+      }
+      if (c) g.rect({ x: at(c.startedAt), y: LANE.y, width: Math.max(1, at(clock) - at(c.startedAt)), height: LANE.height }, { fill: 15 });
+      for (const t of info.touches) g.rect({ x: at(t.at) - 0.5, y: LANE.y - 5, width: 1.5, height: 4 }, { fill: 15 });
+      g.rect({ x: at(clock), y: LANE.y - 2, width: 1, height: LANE.height + 4 }, { fill: 9 });
+      g.text(`${info.updates} IMAGES · ${info.texts} TEXT UPDATES · ${kb(info.wireBytes)}`, LANE.x, LANE.y + LANE.height + 11, T.micro, 7, "left", "middle");
+      g.text("576 × 288 · 16 LEVELS", LANE.x + LANE.width, LANE.y + LANE.height + 11, T.micro, 5, "right", "middle");
+
+      if (info.caption) g.text(info.caption, TOP.x, 48, T.body, 14, "left", "middle");
+
+      const levels = g.toLevels();
+      const paint = (source, at) => {
+        for (let y = 0; y < SCREEN.height; y++) {
+          const from = y * SCREEN.width, to = (at.y + y) * STAGE.width + at.x;
+          levels.set(source.subarray(from, from + SCREEN.width), to);
+        }
+      };
+      paint(info.browser, TOP);
+      paint(info.glasses, BOTTOM);
+      for (let i = 0, j = 0; i < levels.length; i++, j += 4) {
+        const k = levels[i] / 15;
+        tinted.data[j] = BACKDROP[0] + (ACCENT[0] - BACKDROP[0]) * k;
+        tinted.data[j + 1] = BACKDROP[1] + (ACCENT[1] - BACKDROP[1]) * k;
+        tinted.data[j + 2] = BACKDROP[2] + (ACCENT[2] - BACKDROP[2]) * k;
+        tinted.data[j + 3] = 255;
+      }
+      ctx.putImageData(tinted, 0, 0);
+    }
+  };
+}
+
+/** The comparison as a film: frames handed to the Node side one at a time. */
+window.__compare = async (options) => {
+  const demo = find(options.id);
+  const profile = LINKS[options.link ?? "g2"] ?? LINKS.g2;
+  const zoom = options.zoom ?? 2;
+  const stage = stageFor(demo, profile, options.length ?? demo.length);
+  const out = document.createElement("canvas");
+  out.width = STAGE.width * zoom; out.height = STAGE.height * zoom;
+  const octx = out.getContext("2d");
+  octx.imageSmoothingEnabled = false;
+  let frames = 0;
+  const { report } = await pair(options, async (index, info) => {
+    stage.draw(info);
+    octx.drawImage(stage.canvas, 0, 0, out.width, out.height);
+    await window.__frame(index, out.toDataURL("image/png"));
+    frames = index + 1;
+  });
+  return { frames, fps: options.fps ?? 30, width: out.width, height: out.height, report: summary(report) };
+};
+
+function summary(report) {
+  const first = report.touches.map((t) => t.firstChange).filter((v) => v !== null);
+  const settled = report.touches.map((t) => t.settled).filter((v) => v !== null);
+  const mean = (list) => list.length ? Math.round(list.reduce((a, b) => a + b, 0) / list.length) : null;
+  return {
+    launch: { first: report.launch.firstChange && Math.round(report.launch.firstChange), settled: report.launch.settled && Math.round(report.launch.settled) },
+    touches: report.touches.map((t) => ({
+      at: Math.round(t.at), input: t.input, first: t.firstChange === null ? null : Math.round(t.firstChange),
+      settled: t.settled === null ? null : Math.round(t.settled), updates: t.updates, texts: t.texts, bytes: t.wireBytes, rebuilds: t.rebuilds
+    })),
+    firstMean: mean(first), firstWorst: first.length ? Math.round(Math.max(...first)) : null,
+    settledMean: mean(settled), settledWorst: settled.length ? Math.round(Math.max(...settled)) : null,
+    unsettled: report.touches.length - settled.length,
+    updates: report.updates, texts: report.texts, wireBytes: report.wireBytes, rebuilds: report.rebuilds,
+    strayInk: report.strayInk, mismatch: report.mismatch, violations: report.violations, textProblems: report.textProblems,
+    log: report.log.map((u) => `${String(Math.round(u.sentAt)).padStart(6)} → ${String(Math.round(u.landedAt)).padStart(6)}  ${u.kind.padEnd(5)} ${u.name.padEnd(10)} ${String(u.wireBytes).padStart(5)} B`)
+  };
+}
+
+/** Numbers only: what every touch in the storyboard cost. */
+window.__measure = async (options) => summary((await pair(options, async () => {})).report);
+
+/**
+ * A contact sheet: the two pictures side by side at chosen moments. For
+ * looking at while working on a demo, not for shipping.
+ */
+window.__sheet = async ({ every = 200, from = 0, to = Infinity, cols = 2, containers = true, ...options }) => {
+  const shots = [];
+  let lastShot = -Infinity;
+  const { report } = await pair(options, async (index, info) => {
+    if (info.time < from || info.time > to) return;
+    if (!(info.inputs.length || info.time - lastShot >= every - 1e-6)) return;
+    lastShot = info.time;
+    const copy = document.createElement("canvas");
+    copy.width = SCREEN.width * 2 + 6; copy.height = SCREEN.height;
+    const cctx = copy.getContext("2d");
+    const image = cctx.createImageData(SCREEN.width, SCREEN.height);
+    const put = (levels, x) => {
+      for (let i = 0, j = 0; i < levels.length; i++, j += 4) {
+        const k = levels[i] / 15;
+        image.data[j] = BACKDROP[0] + (ACCENT[0] - BACKDROP[0]) * k;
+        image.data[j + 1] = BACKDROP[1] + (ACCENT[1] - BACKDROP[1]) * k;
+        image.data[j + 2] = BACKDROP[2] + (ACCENT[2] - BACKDROP[2]) * k;
+        image.data[j + 3] = 255;
+      }
+      cctx.putImageData(image, x, 0);
+    };
+    put(info.browser, 0);
+    put(info.glasses, SCREEN.width + 6);
+    if (containers) {
+      cctx.strokeStyle = "rgba(255,170,90,0.55)"; cctx.setLineDash([3, 3]);
+      for (const t of info.layout.tiles) cctx.strokeRect(SCREEN.width + 6 + t.x + 0.5, t.y + 0.5, t.width - 1, t.height - 1);
+      cctx.strokeStyle = "rgba(110,170,255,0.5)";
+      for (const t of [...(info.layout.texts ?? []), ...(info.layout.list ? [info.layout.list] : [])]) cctx.strokeRect(SCREEN.width + 6 + t.x + 0.5, t.y + 0.5, t.width - 1, t.height - 1);
+    }
+    const c = info.crossing;
+    shots.push({
+      copy,
+      label: `${(info.time / 1000).toFixed(2)}s  ${info.screen}${info.inputs.length ? "  ← " + info.inputs.join(", ") : ""}` +
+        `   |   ${c ? `${c.kind} ${c.name} ${c.wireBytes} B → ${(c.landAt / 1000).toFixed(2)}s` : "idle"}   ${info.updates} img ${info.texts} txt ${kb(info.wireBytes)}`
+    });
+  });
+  const PAD = 10, GAP = 8, LABEL = 16, W = SCREEN.width * 2 + 6;
+  const rows = Math.ceil(shots.length / cols);
+  const sheet = document.createElement("canvas");
+  sheet.width = PAD * 2 + cols * W + (cols - 1) * GAP;
+  sheet.height = PAD * 2 + rows * (SCREEN.height + LABEL) + (rows - 1) * GAP;
+  const ctx = sheet.getContext("2d");
+  ctx.fillStyle = "#070a08"; ctx.fillRect(0, 0, sheet.width, sheet.height);
+  shots.forEach((shot, i) => {
+    const x = PAD + (i % cols) * (W + GAP), y = PAD + Math.floor(i / cols) * (SCREEN.height + LABEL + GAP);
+    ctx.fillStyle = "#8fdcb2"; ctx.font = "600 11px Arial, sans-serif";
+    ctx.fillText(shot.label, x + 1, y + 11);
+    ctx.drawImage(shot.copy, x, y + LABEL);
+    ctx.strokeStyle = "#1d2a23";
+    ctx.strokeRect(x + 0.5, y + LABEL + 0.5, SCREEN.width - 1, SCREEN.height - 1);
+    ctx.strokeRect(x + SCREEN.width + 6.5, y + LABEL + 0.5, SCREEN.width - 1, SCREEN.height - 1);
+  });
+  return { image: sheet.toDataURL("image/png"), report: summary(report) };
+};
+
+window.__demos = demos.map((d) => ({ id: d.id, title: d.title, length: d.length }));
+window.__links = Object.keys(LINKS);
+window.__ready = true;
+</script></body></html>

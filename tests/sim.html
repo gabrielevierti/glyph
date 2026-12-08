@@ -1,0 +1,182 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>Glyph in the Even Hub simulator</title></head>
+<body>
+<script type="module">
+import {
+  GlyphApp, NATIVE_LIST, NATIVE_SCROLL, NATIVE_TEXT, loadFontSet, nativeListScroll, nativeScrollRange, nativeWidth, nativeWrap, slotInner, slotInset
+} from "/src/glyph/index.ts";
+import { demos } from "/src/demos/index.ts";
+import { counter } from "/examples/counter.ts";
+import { gauge } from "/examples/gauge.ts";
+import { menu } from "/examples/menu.ts";
+import { reader } from "/examples/reader.ts";
+
+/** Examples run here as well: they are what people will copy. */
+const EXAMPLES = { counter, gauge, menu, reader };
+
+/**
+ * Runs the demos and some of the examples in the official Even Hub simulator,
+ * through the real SDK bridge, and tells tests/sim.mjs what the glasses ought to be showing at
+ * each step so it can look.
+ *
+ * It talks through the console, a line at a time:
+ *
+ *   GLYPH STATE {…}    what should be on the glasses now: tiles, text slots
+ *   GLYPH SHOT name    take a screenshot and compare it with that
+ *   GLYPH INPUT down   touch the temple: up, down, click, double_click
+ *   GLYPH DONE
+ *
+ * A step is `shot name`, `wait ms`, `input gesture` — a touch the app must
+ * hear of — or `swipe up|down`: a touch the glasses are expected to keep,
+ * because it moves a list's focus or scrolls a text. Nothing tells the app
+ * where those have got to, so this page keeps count, by the rules in
+ * `native.ts`, and the screenshot says whether the rules are the glasses'.
+ */
+
+const say = (line) => console.log(`GLYPH ${line}`);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// What to do in each demo: look, touch, wait. Chosen to cross every kind of
+// thing the runtime sends — a first page, text updates, a new page with an
+// image in it, text over an image, a page rebuilt with one more container.
+const FLOWS = {
+  home: ["shot launch", "input down", "shot focus", "input up", "input click", "shot weather", "input down", "shot rain", "input double_click", "shot back"],
+  messages: ["shot inbox", "input down", "shot second", "input up", "input click", "wait 3400", "shot thread", "input down", "input click", "shot sent"],
+  capsule: ["wait 2600", "shot message", "input click", "shot pill"],
+  focus: ["shot ready", "input up", "shot shorter"],
+  activity: ["shot today", "input up", "shot earlier"],
+  menu: ["shot list", "swipe down", "swipe down", "shot third", "input click", "shot open", "swipe down", "swipe down", "swipe down", "swipe down", "swipe down", "swipe down", "shot last", "swipe up", "input click", "shot seventh"],
+  reader: ["shot top", "swipe down", "swipe down", "shot third-line", "swipe down", "swipe down", "shot end", "swipe up", "shot back-a-line", "swipe down", "input down", "shot next-chapter", "swipe down", "shot its-second-line", "swipe up", "input up", "shot first-chapter"],
+  notes: ["shot list", "swipe down", "swipe down", "swipe down", "swipe down", "shot fifth", "swipe up", "swipe up", "swipe up", "shot second", "input click", "shot peek", "input click", "shot note", "swipe down", "swipe down", "shot two-lines-on", "input double_click", "shot back"],
+  counter: ["shot zero", "input click", "input down", "shot eleven"],
+  gauge: ["shot start", "input down", "shot more"]
+};
+
+const base64 = (bytes) => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
+
+try {
+  let font = null;
+  try { font = await loadFontSet("/fonts/inter.json", "/fonts/g2-native.json"); } catch { /* canvas text will do */ }
+  const wanted = new URLSearchParams(location.search).get("demos")?.split(",") ?? Object.keys(FLOWS);
+
+  for (const id of wanted) {
+    const screens = demos.find((d) => d.id === id)?.create() ?? EXAMPLES[id]?.();
+    const flow = FLOWS[id];
+    if (!screens || !flow) continue;
+    const app = new GlyphApp({ screens, font });
+    app.start();
+    const runtime = await app.connect({ timeoutMs: 15000 });
+    let touches = 0;
+    const handle = app.handleInput.bind(app);
+    // Where the glasses should have got to by themselves, as this page counts it.
+    let believed = { scroll: 0, focus: 0 };
+    let page = app.frame.tileLayout;
+    app.handleInput = (event) => {
+      touches++;
+      if (event.type === "select" && event.index !== believed.focus) {
+        say(`FAIL ${id}: the glasses say row ${event.index} was in focus; by Glyph's rules it was row ${believed.focus}`);
+      }
+      if ((event.type === "scroll-up" || event.type === "scroll-down") && app.frame.tileLayout.list) {
+        say(`FAIL ${id}: a swipe on a list reached the app`);
+      }
+      handle(event);
+    };
+    say(`BEGIN ${id}`);
+
+    const settle = async () => {
+      for (let quiet = 0, tries = 0; quiet < 4 && tries < 200; tries++) {
+        await sleep(50);
+        quiet = app.isLinkSettled && !runtime.busy ? quiet + 1 : 0;
+      }
+    };
+
+    for (const step of flow) {
+      const [verb, arg] = step.split(" ");
+      if (verb === "wait") { await sleep(Number(arg)); continue; }
+      if (verb === "input") {
+        const before = touches;
+        say(`INPUT ${arg}`);
+        for (let i = 0; i < 60 && touches === before; i++) await sleep(50);
+        if (touches === before) say(`FAIL ${id}: a "${arg}" on the temple never reached the app`);
+        await settle();
+        // A new page starts from its first row and its first line; so do new words.
+        if (app.frame.tileLayout !== page) { page = app.frame.tileLayout; believed = { scroll: 0, focus: 0 }; }
+        else if (!app.frame.tileLayout.list) believed = { scroll: app.nativeState.scroll, focus: 0 };
+        continue;
+      }
+      if (verb === "swipe") {
+        const before = touches;
+        const by = arg === "down" ? 1 : -1;
+        const layout = app.frame.tileLayout;
+        const slot = layout.list ? null : (layout.texts ?? []).find((t) => t.scroll);
+        if (layout.list) {
+          believed.focus = Math.min(layout.list.items.length - 1, Math.max(0, believed.focus + by));
+          believed.scroll = nativeListScroll(layout.list, believed.focus, believed.scroll);
+        }
+        else if (slot) {
+          const content = app.linkFrame().texts?.find((t) => t.name === slot.name)?.content ?? "";
+          const next = Math.min(nativeScrollRange(content, slot), Math.max(0, believed.scroll + by * NATIVE_SCROLL.step));
+          // A swipe with nowhere to go is the app's, and is expected to arrive.
+          if (next === believed.scroll) { say(`FAIL ${id}: the flow swipes ${arg} where the text cannot move; use "input"`); }
+          believed.scroll = next;
+        } else say(`FAIL ${id}: the flow swipes on a page with nothing for the glasses to move`);
+        say(`INPUT ${arg}`);
+        await sleep(450);
+        if (touches !== before) say(`FAIL ${id}: a swipe ${arg} that the glasses should have kept reached the app`);
+        continue;
+      }
+      await settle();
+      const frame = app.linkFrame();
+      const layout = app.frame.tileLayout;
+      const list = layout.list;
+      const listInner = list ? { x: list.x + slotInset(list), y: list.y + slotInset(list), width: list.width - 2 * slotInset(list), height: list.height - 2 * slotInset(list) } : null;
+      const state = {
+        demo: id, name: `${id}-${arg}`, screen: app.screen.name,
+        tiles: frame.tiles.map((tile) => ({ name: tile.name, ...tile.rect, z: tile.z ?? 0, pixels: base64(tile.pixels) })),
+        slots: (layout.texts ?? []).map((slot) => {
+          const said = frame.texts?.find((t) => t.name === slot.name);
+          const inner = slotInner(slot);
+          const lines = said ? nativeWrap(said.content, inner.width) : [];
+          // A slot the glasses scroll: where its mark should be, by Glyph's rules.
+          let mark = null;
+          const range = slot.scroll && said ? nativeScrollRange(said.content, slot) : 0;
+          if (range > 0) {
+            const view = slot.height - 2 * (slot.border ?? 0);
+            const track = slot.height - 2 * NATIVE_SCROLL.margin;
+            const length = track * view / (view + range);
+            const top = slot.y + NATIVE_SCROLL.margin + (track - length) * believed.scroll / range;
+            mark = { x: slot.x + slot.width - NATIVE_SCROLL.inset + 1, top: Math.round(top), bottom: Math.round(top + length) - 1, level: NATIVE_SCROLL.level };
+          }
+          return {
+            name: slot.name, x: slot.x, y: slot.y, width: slot.width, height: slot.height,
+            border: slot.border ?? 0, borderColor: slot.borderColor ?? 15, inner,
+            content: said?.content ?? "", level: NATIVE_TEXT.levels[said?.brightness ?? 4],
+            lines: lines.length, widest: Math.max(0, ...lines.map((line) => nativeWidth(line.replace(/\s+$/, "")))),
+            scroll: slot.scroll === true, mark
+          };
+        }),
+        // A list: which rows should be showing, where, and which of them is in focus.
+        list: list ? {
+          name: list.name, x: list.x, y: list.y, width: list.width, height: list.height, inner: listInner, focus: believed.focus,
+          rows: list.items.map((item, index) => ({
+            index, top: listInner.y + index * NATIVE_LIST.row - believed.scroll,
+            level: NATIVE_TEXT.levels[index === believed.focus ? NATIVE_LIST.focus : NATIVE_LIST.rest]
+          })).filter((row) => row.top >= listInner.y && row.top + NATIVE_LIST.row <= listInner.y + listInner.height)
+        } : null,
+        stats: { sent: runtime.stats.sent, texts: runtime.stats.texts, failed: runtime.stats.failed, rebuilds: runtime.stats.rebuilds }
+      };
+      say(`STATE ${JSON.stringify(state)}`);
+      say(`SHOT ${state.name}`);
+      await sleep(900);
+    }
+    say(`END ${id} ${JSON.stringify(runtime.stats)}`);
+    await runtime.stop();
+    app.dispose();
+    await sleep(300);
+  }
+} catch (error) {
+  say(`FAIL ${String(error?.stack ?? error)}`);
+}
+say("DONE");
+</script>
+</body></html>

@@ -25,8 +25,16 @@
 interface MotionScope {
   /** Something read during this paint has not settled. */
   busy: boolean;
+  /** Something read during this paint moves without ever settling. */
+  ambient: boolean;
   /** Motion is switched off: every value reports its resting state. */
   instant: boolean;
+  /** Anything that will have settled within this many milliseconds reports settled now. */
+  snap: number;
+  /** A value was reported settled early because of `snap`. */
+  snapped: boolean;
+  /** The earliest moment anything said it will next change. */
+  wakeAt: number;
 }
 
 /**
@@ -39,17 +47,49 @@ interface MotionScope {
  */
 let scope: MotionScope | null = null;
 
+export interface MotionOptions {
+  /** Every motion value answers with its resting state. */
+  instant?: boolean;
+  /**
+   * Milliseconds. A value that will have come to rest within this long is
+   * reported at rest already.
+   *
+   * This is for a display that cannot show the next frame until some time
+   * after this one. If a tween has 60 ms left and the next frame is 200 ms
+   * away, drawing it 60 ms short of its target buys a frame that is almost
+   * right followed by a correction; drawing it finished buys the right picture
+   * now and nothing to correct. `GlyphApp` sets this from what the link costs.
+   */
+  snap?: number;
+}
+
+/** What a paint read: was anything still moving, and was anything finished early? */
+export interface MotionReport {
+  /** Something had not settled, or asked for another frame: paint again. */
+  moving: boolean;
+  snapped: boolean;
+  /** Something is on its way to a resting place: a tween, a spring, a transition. */
+  settling: boolean;
+  /** Something asked for another frame as motion with no end to it: `requestFrame("ambient")`. */
+  ambient: boolean;
+  /** The earliest moment anything said it will next change (`requestFrameAt`); `Infinity` if nothing did. */
+  wakeAt: number;
+}
+
 /**
- * Run a paint and report whether anything it read is still moving.
- *
- * `GlyphApp` wraps every paint in this; call it yourself if you run your own
- * paint loop. With `instant` set, every motion value read inside answers with
- * its resting state — one switch that turns all motion off without a single
- * screen knowing.
+ * Run a paint and report what it read. `trackMotion` is this with only the
+ * first answer.
  */
-export function trackMotion(paint: () => void, instant = false): boolean {
+export function measureMotion(paint: () => void, options: MotionOptions = {}): MotionReport {
   const outer = scope;
-  const mine: MotionScope = { busy: false, instant: instant || outer?.instant === true };
+  const mine: MotionScope = {
+    busy: false,
+    ambient: false,
+    instant: options.instant === true || outer?.instant === true,
+    snap: Math.max(options.snap ?? 0, outer?.snap ?? 0),
+    snapped: false,
+    wakeAt: Infinity
+  };
   scope = mine;
   try {
     paint();
@@ -57,21 +97,79 @@ export function trackMotion(paint: () => void, instant = false): boolean {
     scope = outer;
   }
   if (outer && mine.busy) outer.busy = true;
-  return mine.busy;
+  if (outer && mine.ambient) outer.ambient = true;
+  if (outer && mine.snapped) outer.snapped = true;
+  if (outer) outer.wakeAt = Math.min(outer.wakeAt, mine.wakeAt);
+  return { moving: mine.busy || mine.ambient, snapped: mine.snapped, settling: mine.busy, ambient: mine.ambient, wakeAt: mine.wakeAt };
+}
+
+/**
+ * Run a paint and report whether anything it read is still moving.
+ *
+ * `GlyphApp` wraps every paint in this; call it yourself if you run your own
+ * paint loop. With `instant` set, every motion value read inside answers with
+ * its resting state — one switch that turns all motion off without a single
+ * screen knowing. The second argument is that switch, or `{ instant, snap }`.
+ */
+export function trackMotion(paint: () => void, options: boolean | MotionOptions = false): boolean {
+  return measureMotion(paint, typeof options === "boolean" ? { instant: options } : options).moving;
 }
 
 /**
  * Ask for another frame after this one. Call it from a `render` that is
  * animating something by hand; tweens, springs and the rest call it for you.
  * Outside a paint it does nothing.
+ *
+ * Say `"ambient"` when what is moving has no end to it — a level meter while
+ * music plays, a clock, a position along a route — rather than being on its
+ * way somewhere. The preview treats the two alike. The link does not: motion
+ * that is settling is sent as fast as the link will take it, because it is the
+ * answer to something; ambient motion is sent at a ration (`ambientFps`,
+ * `ambientTextFps`), so that the link is free when the next touch comes.
  */
-export function requestFrame(): void {
-  if (scope) scope.busy = true;
+export function requestFrame(kind: "settling" | "ambient" = "settling"): void {
+  if (!scope) return;
+  if (kind === "ambient") scope.ambient = true; else scope.busy = true;
+}
+
+/**
+ * Say when this screen will next look different: a clock at the turn of the
+ * minute, a countdown at the next second. `time` is on the clock `render` is
+ * given (`now`). Outside a paint it does nothing.
+ *
+ *   const left = endsAt - now;
+ *   say("time", nativeBig(clock(Math.ceil(left / 1000))));
+ *   requestFrameAt(now + (left % 1000 || 1000));
+ *
+ * This is the way to draw anything that ticks. The app sleeps until then —
+ * nothing is painted in between, as it would be with `requestFrame` — and on
+ * the glasses the change is sent just early enough to *land* at that moment,
+ * with anything ambient held back so the link is free for it. A second hand
+ * that is asked for this way keeps time; one that is polled for is late by
+ * however long the ration is.
+ */
+export function requestFrameAt(time: number): void {
+  if (!scope || !Number.isFinite(time)) return;
+  scope.wakeAt = Math.min(scope.wakeAt, time);
 }
 
 /** Is motion switched off for the paint in progress? */
 export function motionIsOff(): boolean {
   return scope !== null && scope.instant;
+}
+
+/**
+ * Is something with `remaining` milliseconds left to run as good as finished,
+ * for the paint in progress? True when the display will not get another frame
+ * before it has. Use it in a hand-rolled animation that has an end:
+ *
+ *   const left = endsAt - now;
+ *   if (left <= 0 || settlesSoon(left)) drawFinished(); else { requestFrame(); drawAt(now); }
+ */
+export function settlesSoon(remaining: number): boolean {
+  if (scope === null || !(scope.snap > 0) || remaining > scope.snap) return false;
+  scope.snapped = true;
+  return true;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -244,8 +342,8 @@ export class Tween {
   }
 
   valueAt(now: number): number {
-    if (motionIsOff()) return this.targetValue;
-    if (!this.isSettled(now)) requestFrame();
+    if (this.isSettled(now)) return this.targetValue;
+    requestFrame();
     return this.sample(now);
   }
 
@@ -258,10 +356,21 @@ export class Tween {
 
   isSettled(now: number): boolean {
     if (motionIsOff() || this.startValue === this.targetValue) return true;
-    return now - this.startedAt >= Math.max(0, this.duration);
+    const remaining = this.startedAt + Math.max(0, this.duration) - now;
+    return remaining <= 0 || settlesSoon(remaining);
   }
 
   get target(): number { return this.targetValue; }
+
+  /**
+   * The current run, as data: where it started, where it is going, when, for
+   * how long and on which curve. For something that plays the run elsewhere —
+   * on glasses with custom firmware (`@gabrielevierti/glyph/cfw`) — rather
+   * than asking for each frame.
+   */
+  plan(): { from: number; to: number; startedAt: number; duration: number; easing: Easing } {
+    return { from: this.startValue, to: this.targetValue, startedAt: this.startedAt, duration: this.duration, easing: this.easing };
+  }
 }
 
 /** Angular tween that always takes the short way round a circle. */
@@ -402,11 +511,9 @@ export class Spring {
   }
 
   valueAt(now: number): number {
-    if (motionIsOff()) return this.targetValue;
-    const [x, v] = this.sample(now);
-    if (Math.abs(x) < this.precision && Math.abs(v) / this.omega < this.precision) return this.targetValue;
+    if (this.isSettled(now)) return this.targetValue;
     requestFrame();
-    return this.targetValue + x;
+    return this.targetValue + this.sample(now)[0];
   }
 
   /** Units per second. Useful for stretching or tilting something by how fast it is going. */
@@ -415,10 +522,17 @@ export class Spring {
     return this.sample(now)[1];
   }
 
-  isSettled(now: number): boolean {
-    if (motionIsOff()) return true;
+  private atRest(now: number): boolean {
     const [x, v] = this.sample(now);
     return Math.abs(x) < this.precision && Math.abs(v) / this.omega < this.precision;
+  }
+
+  isSettled(now: number): boolean {
+    if (motionIsOff() || this.atRest(now)) return true;
+    // A spring has no end time to count down to, so ask the question the other
+    // way round: will it be at rest by the time the next frame could land?
+    const horizon = scope !== null ? scope.snap : 0;
+    return horizon > 0 && this.atRest(now + horizon) && settlesSoon(horizon);
   }
 
   get target(): number { return this.targetValue; }
@@ -592,7 +706,7 @@ export function stagger(index: number, elapsed: number, options: StaggerOptions 
     : options.from === "center" ? Math.abs(index - (count - 1) / 2)
       : index;
   const t = (elapsed - (options.delay ?? 0) - order * each) / duration;
-  if (t >= 1) return 1;
+  if (t >= 1 || settlesSoon((1 - t) * duration)) return 1;
   requestFrame();
   return t <= 0 ? 0 : (options.easing ?? ease.enter)(t);
 }

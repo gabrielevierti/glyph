@@ -1,0 +1,57 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body>
+<script type="module">
+// Glyph on stock firmware and Glyph on the custom firmware, the same touches
+// at the same moments, each as its glasses would show it. tools/versus.mjs
+// takes the frames. No captions: the pictures are the comparison.
+import { loadFontSet, rehearse } from "/src/glyph/index.ts";
+import { demos } from "/src/demos/index.ts";
+import { CfwSession, FRAME_MS } from "/src/cfw/index.ts";
+import { CfwLauncher } from "/examples/cfw/launcher.ts";
+import { CfwNavigate } from "/examples/cfw/navigate.ts";
+import { CfwMusic } from "/examples/cfw/music.ts";
+
+const touches = (list) => list.map(([at, input]) => ({ at, input }));
+const PAIRS = {
+  launcher: {
+    stock: "home", cfw: CfwLauncher, length: 8200,
+    script: touches([[800, "scroll-down"], [1300, "scroll-down"], [1800, "scroll-down"], [2600, "scroll-up"], [3100, "scroll-up"],
+      [3900, "scroll-down"], [4030, "scroll-down"], [4160, "scroll-down"], [4290, "scroll-down"], [5400, "scroll-up"], [5530, "scroll-up"], [5660, "scroll-up"], [6800, "scroll-down"]])
+  },
+  navigate: { stock: "route", cfw: CfwNavigate, length: 9200, script: touches([[2200, "scroll-down"], [4400, "scroll-down"], [7100, "scroll-down"]]) },
+  music: { stock: "music", cfw: CfwMusic, length: 9000, script: touches([[1000, "tap"], [6400, "tap"], [7600, "tap"]]) }
+};
+const pair = PAIRS[new URLSearchParams(location.search).get("pair") ?? "launcher"];
+const font = await loadFontSet("/fonts/inter.json", "/fonts/g2-native.json");
+const gesture = { "scroll-down": "down", "scroll-up": "up", tap: "tap" };
+
+let now = 0;
+const session = new CfwSession(null, () => now);
+const scene = new pair.cfw(session, font);
+scene.start(0);
+let next = 0;
+const pack = (levels, out, offset) => {
+  for (let i = 0; i < levels.length; i += 2) out[offset + (i >> 1)] = (levels[i] << 4) | (levels[i + 1] & 15);
+};
+const frame = new Uint8Array((576 * 288 + 640 * 480) / 2);
+await rehearse({
+  screens: demos.find((d) => d.id === pair.stock).create(),
+  script: pair.script, length: pair.length, fps: 60, app: { font },
+  onTick: async ({ time, glasses }) => {
+    while (next < pair.script.length && pair.script[next].at <= time) {
+      const beat = pair.script[next++];
+      now = beat.at;
+      scene.input(gesture[beat.input], beat.at);
+    }
+    now = time;
+    scene.tick?.(time);
+    // The custom firmware redraws once per 11 ms scan; show the frame it last drew.
+    const elapsed = Math.max(0, time - session.presentedAt);
+    const cfw = session.glasses.frame(Math.floor(elapsed / FRAME_MS) * FRAME_MS).levels;
+    pack(glasses.levels, frame, 0);
+    pack(cfw, frame, 576 * 288 / 2);
+    let s = ""; for (let k = 0; k < frame.length; k += 0x8000) s += String.fromCharCode(...frame.subarray(k, k + 0x8000));
+    await window.__emit(btoa(s));
+  }
+});
+window.__done = true;
+</script></body></html>

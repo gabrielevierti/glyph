@@ -1,5 +1,195 @@
 # Changelog
 
+## 0.7.0
+
+The link. Everything a G2 shows crosses Bluetooth at about 150 ms a picture
+and 65 ms a line of text, one thing at a time, and 0.6 took no account of it:
+its demos ran at thirty frames a second in the browser and would have run at
+two on the glasses. This release rebuilds Glyph round that link — text the
+glasses draw themselves, pictures only where they are needed, a scheduler
+that decides what crosses and when — and puts simulated glasses beside the
+preview so the result can be seen without owning a pair.
+
+On the simulated link the demos answer a touch in 95 to 130 ms on average,
+where their 0.6 versions took 520 to 1040 — and where the glasses can do the
+moving themselves, in no time at all.
+
+### Added
+
+- **Experimental: Glyph on custom firmware** (`@gabrielevierti/glyph/cfw`,
+  GPL-3.0-or-later). For glasses running the community firmware g2flash:
+  display lists whose coordinates are expressions of time, which the glasses
+  redraw themselves every 11 ms. `E`/`Expr` (the firmware's expression
+  machine, with an exact `evaluate`), `tweenExpr`, `motionExpr` and `track`
+  (Glyph's motion as expressions: exact on the firmware's curves, within a
+  third of a pixel otherwise), `DisplayList`, `imageResource`, `CfwSession`
+  (the firmware's messages, each resource sent once) and `CfwGlasses` (the
+  firmware's drawing, in the browser). `examples/cfw/launcher.ts`, filmed at
+  90 frames a second by `tools/cfw-film.mjs`; `npm run test:cfw`.
+  `G2CfwLink` and `webBluetoothArms` connect to the glasses directly; tested
+  against a stand-in for the firmware's receiver, not yet on hardware.
+  Four scenes in `examples/cfw` (launcher, navigation, music, the whole
+  panel), a page to run them, and `tools/versus.mjs`, which films stock and
+  custom-firmware Glyph side by side. See `docs/CFW.md`.
+- `Tween.plan()`: a tween's current run as data.
+- **What the glasses move themselves.** A screen may have a `list`
+  (`listSlot`): the firmware draws it and moves its focus, a swipe is
+  answered on the glasses with nothing sent, and a tap reaches `onInput` as
+  `{ type: "select", index }`. And a text slot may be made with
+  `scroll: true`: told more than fits, the firmware scrolls it a line a
+  swipe, and the app hears only the swipe that had nowhere to go. These are
+  the one kind of motion on a G2 that does not wait for the link. Both are
+  modelled from the official simulator — row positions, the rule the list
+  scrolls by (`nativeListScroll`), the scroll mark (`NATIVE_SCROLL`,
+  `nativeScrollRange`), which touches reach the app — so `SimulatedGlasses`,
+  the preview and `rehearse()` behave as the firmware does;
+  `app.mirrorNative()` keeps a preview in step with simulated glasses, and
+  without glasses the app plays their part itself. A swipe made on words that
+  are about to be replaced is dropped. `examples/menu.ts` and
+  `examples/reader.ts` are now built on them, and so is a new demo, Notes.
+
+- **Text the glasses draw** (`native.ts`). A screen lists `text` slots
+  (`textSlot`) and fills them with `say(name, words, brightness)` from
+  `render`. Slots are text containers on the glasses: they arrive with the
+  page and each change is one 60 ms update. They can carry a border, a corner
+  radius and padding, which makes a card or a bubble that costs no pixels.
+- **The firmware font, modelled.** Which characters it has (about 1,550 of
+  4,200 tried), every width, the kerning and the wrapping rule, read off the
+  official simulator: `nativeWidth`, `nativeWrap`, `nativeAlign`,
+  `nativeSupports`, `nativeMissing`, and `nativeProblems`, which lints
+  everything that is said. `app.textProblems` holds what it finds.
+- **Drawing with characters**: `nativeBar` (a bar in eighths of a character),
+  `nativeSpark`, `nativeDots`, `nativeTab`, `nativeColumns`, `NATIVE_BLANK`.
+- **Big characters**: `nativeBig` builds digits, capitals and punctuation
+  three cells wide and five lines tall out of blocks — a 135 px clock that is
+  one text update — and `nativeBigRoll` rolls one value into another like a
+  counter.
+- **Motion in text**: `nativeSlide`, `nativeReveal`, `nativeCount`,
+  `nativeFade`, `nativeSpinner`. Text that is moving is sent back to back,
+  about fifteen frames a second — as fast as the link acknowledges it, with
+  no limit of Glyph's own — and the link is held for it between its steps
+  rather than lent to something else.
+- **`requestFrameAt(time)`**: a screen says when it will next change. The app
+  sleeps until then, and on the glasses the update is sent early enough to
+  land at that moment. `requestFrame("ambient")` marks motion that never
+  ends, which is rationed.
+- **A model of the link** (`link.ts`): `LINKS.g2`, fitted to a published set
+  of measurements on real glasses, with `slow`, `fast` and `none` beside it;
+  `imageCost`, `textCost` (a fixed price plus the redrawing of the
+  container, which is what the published timings of text show: what is said
+  does not matter, how big the slot is does), `pageCost`; an LZ4 block
+  encoder (`lz4Compress`,
+  `lz4Size`) so the phone knows what a picture will weigh; and
+  `LinkEstimator`, which fits the real link from the updates the runtime
+  sends. Sources and assumptions are in `docs/TRANSPORT.md`.
+- **Hints for the compressor** (`hintGray4`): one pixel in a repeated row is
+  moved one level and flat art crosses 3 to 20 times smaller. On by default.
+- **Scheduling for the link.** With glasses attached the app paints only when
+  the link is free, for the moment the update will land. Words go before
+  pictures, in the order the screen lists its slots; moving text keeps the
+  link until it arrives; a picture is sent after at most two changed slots;
+  everything waiting gets a turn before anything gets a second. Motion with
+  no end to it is held to `ambientFps` pictures and `ambientTextFps` text
+  updates a second (`link` options on the app; 2 and 12 by default).
+- **Layouts that fit the glasses.** `region()` and `regions()` place image
+  containers exactly; `Screen.layout` gives a screen its own; `"auto"` wraps
+  containers round whatever is drawn (`fitLayout`, `InkMap`,
+  `Screen.reserve`); `TILE_NONE` is a page of text with no pictures at all,
+  `TILE_BAND` and `TILE_CARD` a strip and a single card.
+- **`SimulatedGlasses`**: a stand-in for the Even bridge that enforces the
+  platform's rules, takes as long over each update as the link does, and
+  shows what the display would. `nativeTextPainter` draws its text.
+- **`rehearse()`**: an app, a script of touches and simulated glasses on a
+  clock stepped by hand. It reports what each touch cost, stray ink, rule
+  violations, text problems and whether the glasses ended up showing what the
+  app drew.
+- **`launch()`**: one call that runs an app on the glasses when the page is
+  in the Even app and, in a browser, beside simulated glasses with the
+  keyboard wired to the four gestures and every touch timed.
+- **`app.connect()`** finds the bridge, creates the page and starts painting
+  for the link. `app.relayout()` rebuilds the page when a screen's slots
+  change; `app.linkFrame()` and `app.isLinkSettled` are for tools and tests.
+- **`matrixText`**: big figures out of square dots, on whole pixels, which is
+  the cheap way to draw one. 134 components become 136.
+- **Six examples** in `examples/` — Hello, Clock, Counter, Menu, Reader,
+  Gauge — and a **starter project** to copy. `npm run examples` runs them.
+- **`npm run compare`** films each demo twice at once, the preview above and
+  the simulated glasses below, and with `--numbers` prints what every touch
+  cost. `npm run test:link` holds the demos and examples to a budget.
+  `npm run test:sim` runs them in the official Even Hub simulator and
+  compares its screenshots with what Glyph sent. `npm run font:native`
+  builds the preview's stand-in for the glasses' font.
+- **Docs**: Getting started, Text the glasses draw, The link, Motion.
+
+### Changed
+
+- **The demos are rewritten** for the glasses: text first, one small picture
+  where a picture is needed. Focus has none at all.
+- **The preview shows two displays**: what the app draws, and what the
+  glasses would show on a link you choose, with a meter for each touch.
+- **`GlyphRuntime`** sends text containers, times every update, predicts the
+  cost of the next (`predict`, `predictText`), can hand over packed Gray4
+  instead of PNG (`imageFormat: "gray4"`, opt-in), and does not send an empty
+  tile to a page that has just been built. `stats` gains `texts`, `rebuilds`,
+  `wireBytes` and the measured `link`.
+- **A layout no longer has to cover the display**, and its containers may
+  overlap. `validateLayout` checks what the glasses check: at most four image
+  containers, each 20×20 to 288×144, and at most seven text slots.
+- **`npm run bench`** reports the link as Glyph models it — fixed cost, byte
+  rate, text update — so a run on real glasses can correct the model.
+- `npm run tiles` reports updates per changed frame for each layout, and for
+  one fitted to the screen.
+- Built against Even Hub SDK 0.0.16 and simulator 0.9.5. `app.json` follows
+  the current manifest, and `npm run pack` passes the CLI its arguments.
+
+### Removed
+
+- **`TILE_BANDS`, `TILE_COLUMNS`, `TILE_CHROME` and `TILE_HERO`.** Each had a
+  container larger than 288×144, which the glasses refuse; they only ever
+  worked in a simulator that did not check. Use `TILE_QUADRANTS`, or say
+  where your pictures are with `regions()`.
+- `ChangeRecorder.suggest()`. `ChangeRecorder.fit()` wraps a layout round
+  what the recorded frames drew, and `cost()` prices any layout.
+
+### Upgrading from 0.6
+
+- An app that attaches a runtime is now paced by the link automatically. If
+  you want the old behaviour — paint on the app's clock, newest frame wins —
+  ask for it: `new GlyphApp({ screens, link: { pace: "push" } })`.
+- A screen marked `animated`, or one that calls `requestFrame()` for motion
+  that never ends, now gets two pictures a second on the glasses, not as many
+  as fit. Say `requestFrame("ambient")` for such motion, raise `ambientFps`
+  if you must — or make the moving part text, which gets eight.
+- If you used one of the removed layouts, your screens were being refused by
+  real glasses already. `TILE_QUADRANTS` shows anything.
+- Anything drawn outside a screen's containers is not sent. The preview and
+  `rehearse()` report it as stray ink.
+- Nothing changes for code that only draws: `GlyphFrame`, the raster, the
+  components and the motion values are as they were.
+
+### Tests
+
+- 281 checks in the browser suite, and 132 in a new one for the link:
+  compression round trips, what a hint may change, the cost model, the rules
+  the simulated glasses enforce, the font's measurements, every helper that
+  makes text, lists and scrolling text, the order and timing of what is sent,
+  announced changes landing within a frame of their moment, the rate words
+  are sent at on a quicker link, and each demo and example played against
+  simulated glasses and held to its budget.
+- 38 screenshots of the official simulator, compared container by container
+  and line by line with what Glyph believed it had sent — and, for lists and
+  scrolling text, with where Glyph believed the firmware had moved them.
+
+### Notes
+
+- **The timing is a simulation.** The link model reproduces published
+  timings of real glasses and agrees with Even's documentation, and nothing in
+  this repository has been timed on hardware. What a page rebuild and a touch
+  cost are estimates. `docs/TRANSPORT.md` lists what is measured, what is
+  assumed and what is not known.
+- The font's measurements and the platform's rules were checked in the
+  official simulator, not on glasses.
+
 ## 0.6.0
 
 Motion. Tweens and springs, one component morphing into another, ten screen

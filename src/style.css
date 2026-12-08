@@ -21,7 +21,19 @@ body {
   color: var(--text);
 }
 
-.shell { display: flex; flex-direction: column; gap: 14px; padding: 24px; }
+.shell { display: flex; flex-direction: column; gap: 14px; padding: 24px; max-width: 100vw; }
+
+/* The two pictures: what the app draws, and what the glasses would show. */
+.panes { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+.pane { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.pane figcaption {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+  font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim);
+}
+.pane figcaption b { color: var(--text); font-weight: 600; }
+.pane figcaption span { font-size: 10px; letter-spacing: 0.04em; }
+/* With real glasses attached there is nothing to simulate. */
+.shell.real #glasses-pane { display: none; }
 
 .stage {
   position: relative;
@@ -92,6 +104,21 @@ select, input[type="checkbox"] {
 }
 .dot.on { color: var(--accent); }
 .dot.on::before { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+
+/* The link's running commentary. */
+.bar.meter {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  color: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.bar.meter #touch { color: var(--text); }
+.bar.meter #touch.slow { color: #ffb37a; }
+.bar.meter #flow { min-width: 190px; }
+.bar.meter #flow.busy { color: var(--accent); }
+.bar { flex-wrap: wrap; }
 
 /* Secondary bar: whatever the harness currently has to say — contrast
    warnings, the result of a layout search, whether a bitmap atlas is loaded. */

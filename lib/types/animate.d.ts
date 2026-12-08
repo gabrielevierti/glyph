@@ -17,23 +17,88 @@
  *
  * Nothing in this file draws. The things that do are in `motion.ts`.
  */
+export interface MotionOptions {
+    /** Every motion value answers with its resting state. */
+    instant?: boolean;
+    /**
+     * Milliseconds. A value that will have come to rest within this long is
+     * reported at rest already.
+     *
+     * This is for a display that cannot show the next frame until some time
+     * after this one. If a tween has 60 ms left and the next frame is 200 ms
+     * away, drawing it 60 ms short of its target buys a frame that is almost
+     * right followed by a correction; drawing it finished buys the right picture
+     * now and nothing to correct. `GlyphApp` sets this from what the link costs.
+     */
+    snap?: number;
+}
+/** What a paint read: was anything still moving, and was anything finished early? */
+export interface MotionReport {
+    /** Something had not settled, or asked for another frame: paint again. */
+    moving: boolean;
+    snapped: boolean;
+    /** Something is on its way to a resting place: a tween, a spring, a transition. */
+    settling: boolean;
+    /** Something asked for another frame as motion with no end to it: `requestFrame("ambient")`. */
+    ambient: boolean;
+    /** The earliest moment anything said it will next change (`requestFrameAt`); `Infinity` if nothing did. */
+    wakeAt: number;
+}
+/**
+ * Run a paint and report what it read. `trackMotion` is this with only the
+ * first answer.
+ */
+export declare function measureMotion(paint: () => void, options?: MotionOptions): MotionReport;
 /**
  * Run a paint and report whether anything it read is still moving.
  *
  * `GlyphApp` wraps every paint in this; call it yourself if you run your own
  * paint loop. With `instant` set, every motion value read inside answers with
  * its resting state — one switch that turns all motion off without a single
- * screen knowing.
+ * screen knowing. The second argument is that switch, or `{ instant, snap }`.
  */
-export declare function trackMotion(paint: () => void, instant?: boolean): boolean;
+export declare function trackMotion(paint: () => void, options?: boolean | MotionOptions): boolean;
 /**
  * Ask for another frame after this one. Call it from a `render` that is
  * animating something by hand; tweens, springs and the rest call it for you.
  * Outside a paint it does nothing.
+ *
+ * Say `"ambient"` when what is moving has no end to it — a level meter while
+ * music plays, a clock, a position along a route — rather than being on its
+ * way somewhere. The preview treats the two alike. The link does not: motion
+ * that is settling is sent as fast as the link will take it, because it is the
+ * answer to something; ambient motion is sent at a ration (`ambientFps`,
+ * `ambientTextFps`), so that the link is free when the next touch comes.
  */
-export declare function requestFrame(): void;
+export declare function requestFrame(kind?: "settling" | "ambient"): void;
+/**
+ * Say when this screen will next look different: a clock at the turn of the
+ * minute, a countdown at the next second. `time` is on the clock `render` is
+ * given (`now`). Outside a paint it does nothing.
+ *
+ *   const left = endsAt - now;
+ *   say("time", nativeBig(clock(Math.ceil(left / 1000))));
+ *   requestFrameAt(now + (left % 1000 || 1000));
+ *
+ * This is the way to draw anything that ticks. The app sleeps until then —
+ * nothing is painted in between, as it would be with `requestFrame` — and on
+ * the glasses the change is sent just early enough to *land* at that moment,
+ * with anything ambient held back so the link is free for it. A second hand
+ * that is asked for this way keeps time; one that is polled for is late by
+ * however long the ration is.
+ */
+export declare function requestFrameAt(time: number): void;
 /** Is motion switched off for the paint in progress? */
 export declare function motionIsOff(): boolean;
+/**
+ * Is something with `remaining` milliseconds left to run as good as finished,
+ * for the paint in progress? True when the display will not get another frame
+ * before it has. Use it in a hand-rolled animation that has an end:
+ *
+ *   const left = endsAt - now;
+ *   if (left <= 0 || settlesSoon(left)) drawFinished(); else { requestFrame(); drawAt(now); }
+ */
+export declare function settlesSoon(remaining: number): boolean;
 export type Easing = (t: number) => number;
 /**
  * A CSS-style cubic Bézier curve through (0,0) and (1,1). The same four
@@ -110,6 +175,19 @@ export declare class Tween {
     progress(now: number): number;
     isSettled(now: number): boolean;
     get target(): number;
+    /**
+     * The current run, as data: where it started, where it is going, when, for
+     * how long and on which curve. For something that plays the run elsewhere —
+     * on glasses with custom firmware (`@gabrielevierti/glyph/cfw`) — rather
+     * than asking for each frame.
+     */
+    plan(): {
+        from: number;
+        to: number;
+        startedAt: number;
+        duration: number;
+        easing: Easing;
+    };
 }
 /** Angular tween that always takes the short way round a circle. */
 export declare class AngleTween extends Tween {
@@ -186,6 +264,7 @@ export declare class Spring {
     valueAt(now: number): number;
     /** Units per second. Useful for stretching or tilting something by how fast it is going. */
     velocityAt(now: number): number;
+    private atRest;
     isSettled(now: number): boolean;
     get target(): number;
 }

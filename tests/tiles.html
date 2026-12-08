@@ -1,72 +1,58 @@
 <!doctype html>
-<html><head><meta charset="utf-8"></head><body>
+<html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body>
 <script type="module">
-import {
-  ChangeRecorder, GlyphFrame, TILE_LAYOUTS, layoutToSource,
-  screen as SCREEN, safe as SAFE
-} from "/src/glyph/index.ts";
+import { ChangeRecorder, GlyphFrame, LINKS, TILE_LAYOUTS, layoutToSource, screen as SCREEN, safe as SAFE } from "/src/glyph/index.ts";
 import { screens } from "/src/apps/index.ts";
 
 /**
- * With four containers fixed by hardware, tile *shape* is the only remaining
- * lever on transport cost. This measures, per screen and per layout, how many
- * bytes a second of animation actually costs — and then searches for a shape
- * nobody thought to draw.
+ * Where the image containers go is the lever on what a screen costs: every
+ * container a change touches is an update, and an update is 150 ms before a
+ * byte of it has crossed. This plays a second of each reference screen and
+ * asks how many updates a changed frame would need in each layout — and in one
+ * wrapped around the ink.
  */
 const report = {};
-const measured = {};
+const fitted = {};
 const source = {};
 
 const paint = (frame, screen, index, now) => {
   frame.raster.clear(0);
   screen.render({
-    g: frame.raster, now, age: now,
+    g: frame.raster, now, age: now, say: () => {},
     screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE,
     app: { screens, screenIndex: index, frame, transportStats: null, lastDirtyTiles: 0 }
   });
 };
 
-for (const [layoutName, layout] of Object.entries(TILE_LAYOUTS)) {
-  const frame = new GlyphFrame({ tileLayout: layout, supersample: 2 });
-  report[layoutName] = {};
+const link = LINKS.g2;
+// What the recorder counts, turned into time: the fixed cost of each update a
+// changed frame needs. Their bytes come on top, and depend on what is drawn;
+// this is the floor.
+const ms = (cost) => cost.tilesPerFrame * link.imageMs;
 
-  for (let s = 0; s < screens.length; s++) {
-    let dirty = 0;
-    let bytes = 0;
-    let previous = new Map();
-
-    // Ten paints across one second of animation.
-    for (let step = 0; step <= 10; step++) {
-      paint(frame, screens[s], s, 4000 + step * 100);
-      const tiles = frame.toFrame().tiles;
-      if (step > 0) {
-        for (const tile of tiles) {
-          if (previous.get(tile.id) !== tile.hash) { dirty++; bytes += tile.pixels.length; }
-        }
-      }
-      previous = new Map(tiles.map((t) => [t.id, t.hash]));
-    }
-    report[layoutName][screens[s].name] = { dirty, kb: bytes / 1024 };
-  }
-  frame.dispose();
-}
-
-// The same measurement, but letting the search pick the shape.
 for (let s = 0; s < screens.length; s++) {
   const frame = new GlyphFrame({ supersample: 2 });
   const recorder = new ChangeRecorder();
+  // Ten paints across one second of animation.
   for (let step = 0; step <= 10; step++) {
     paint(frame, screens[s], s, 4000 + step * 100);
     recorder.observe(frame.toLevels());
   }
-  const best = recorder.suggest({ step: 16, name: `measured-${screens[s].name.toLowerCase()}` });
-  measured[screens[s].name] = { kb: best.bytes / 1024, note: best.layout.note, tiles: best.tilesPerFrame };
-  source[screens[s].name] = layoutToSource(best.layout, `TILE_${screens[s].name.toUpperCase()}`);
+  const name = screens[s].name;
+  report[name] = {};
+  for (const [layoutName, layout] of Object.entries(TILE_LAYOUTS)) {
+    if (layout.tiles.length === 0) continue;
+    const cost = recorder.cost(layout);
+    report[name][layoutName] = { updates: cost.updates, ms: ms(cost), perFrame: cost.tilesPerFrame };
+  }
+  const best = recorder.fit({ name: `fit-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` });
+  fitted[name] = { updates: best.updates, ms: ms(best), perFrame: best.tilesPerFrame, note: best.layout.note ?? "" };
+  source[name] = layoutToSource(best.layout, `TILE_${name.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`);
   frame.dispose();
 }
 
 window.__report = report;
-window.__measured = measured;
+window.__fitted = fitted;
 window.__source = source;
 window.__done = true;
 </script></body></html>

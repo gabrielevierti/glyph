@@ -1,0 +1,270 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body><script type="module">
+// Glyph for the custom firmware: the wire, the expression machine, motion
+// compiled to expressions, and display lists drawn by the stand-in glasses.
+import { Spring, Tween, ease } from "/src/glyph/index.ts";
+import {
+  Bytes, CfwGlasses, CfwSession, DisplayList, E, EXPRESSION_MAX_BYTES, FRAME_MS, MESSAGE, OP, Reader, SCREEN, SessionList,
+  evaluate, firmwareCurve, imageResource, motionExpr, track, tweenExpr,
+  G2CfwLink, crc16, decodeGesture, parseAcks, pbFields, privatePackets, stockFrames, stockFramesIn
+} from "/src/cfw/index.ts";
+
+const results = [];
+window.__results = results;
+const ok = (name, pass, detail = "") => results.push({ name, pass: Boolean(pass), detail: String(detail) });
+const section = async (name, run) => {
+  try { await run(); } catch (error) { ok(`${name}: ran`, false, String(error?.stack ?? error).slice(0, 300)); }
+};
+
+// ── the wire ──────────────────────────────────────────────────────────────────
+await section("wire", () => {
+  const values = [0, 1, -1, 63, -64, 64, -65, 8191, -8192, 8192, 1048575, -1048576, 1048576, 134217727, -134217728, 134217728, 2147483647, -2147483648];
+  const wrong = values.filter((v) => { const r = new Reader(new Bytes().extended(v).done()); return r.extended() !== v || r.remaining !== 0; });
+  ok("wire: extended integers come back, at every width", wrong.length === 0, wrong.join(","));
+  ok("wire: they are as short as the firmware allows", new Bytes().extended(63).length === 1 && new Bytes().extended(64).length === 2 && new Bytes().extended(-2147483648).length === 5);
+  ok("wire: no extended integer starts with 0xff, the mark of an expression",
+     values.every((v) => new Bytes().extended(v).done()[0] !== 0xff));
+});
+
+// ── the expression machine ────────────────────────────────────────────────────
+await section("expressions", () => {
+  ok("expr: arithmetic, as i32 and as f32", E.i32(7).add(5).mul(3).valueAt(0) === 36 && E.f32(2.5).mul(4).toInt().valueAt(0) === 10 && E.i32(-7).div(2).valueAt(0) === -3);
+  ok("expr: a float is truncated toward zero, as in C", E.f32(-2.7).valueAt(0) === -2 && E.f32(2.7).valueAt(0) === 2);
+  const t = E.time(300);
+  ok("expr: time() counts from the present and stops at its maximum", t.valueAt(0) === 0 && t.valueAt(120) === 120 && t.valueAt(900) === 300);
+  ok("expr: a frame is pending until every time() is at its maximum",
+     evaluate(t.encode(), 120).pending && !evaluate(t.encode(), 300).pending && !evaluate(E.i32(4).encode(), 0).pending);
+  ok("expr: a wrong type, an empty stack or a division by zero is 0, as on the glasses",
+     evaluate(Uint8Array.of(OP.PUSH_I32, 4, OP.FADD), 0).value === 0 && evaluate(Uint8Array.of(OP.IADD), 0).value === 0 &&
+     E.i32(5).div(0).valueAt(0) === 0 && evaluate(Uint8Array.of(99), 0).value === 0);
+  let thrown = false;
+  try { let x = E.f32(0); for (let i = 0; i < 200; i++) x = x.add(1.5); x.encode(); } catch { thrown = true; }
+  ok("expr: a program past 1024 bytes is refused when built, not sent", thrown);
+  ok("expr: types are checked as an expression is built", (() => { try { E.i32(1).add(E.f32(1)); return false; } catch { return true; } })());
+  const curves = ["inQuad", "outQuad", "inOutQuad", "inCubic", "outCubic", "inOutCubic"];
+  const worst = Math.max(...curves.map((name) => Math.max(...Array.from({ length: 101 }, (_, i) => {
+    const x = i / 100;
+    return Math.abs(E.f32(x).curve(name).mul(100000).toInt().valueAt(0) / 100000 - ease[name](x));
+  }))));
+  ok("expr: the firmware's curves are Glyph's easings of the same names", worst < 2e-4, worst);
+  ok("expr: firmwareCurve knows which Glyph easings the glasses have built in",
+     firmwareCurve(ease.outCubic) === "outCubic" && firmwareCurve(ease.linear) === "linear" && firmwareCurve(ease.outBack) === null);
+});
+
+// ── Glyph's motion, as expressions ───────────────────────────────────────────
+await section("motion", () => {
+  const tween = new Tween(40, 240, ease.outCubic).to(280, 1000);
+  const exact = tweenExpr(tween, 1000);
+  const err = Math.max(...Array.from({ length: 300 }, (_, ms) => Math.abs(exact.valueAt(ms) - Math.round(tween.valueAt(1000 + ms)))));
+  ok("motion: a tween on a built-in curve is exact on the glasses, to the pixel", err <= 1, `${err} px`);
+  ok("motion: and it is small", exact.encode().length < 64, `${exact.encode().length} B`);
+  ok("motion: it ends where the tween ends, and the glasses stop redrawing", exact.valueAt(240) === 280 && !evaluate(exact.encode(), 240).pending && evaluate(exact.encode(), 239).pending);
+  const late = new Tween(0, 200, ease.inOutQuad).to(100, 1150);
+  const delayed = tweenExpr(late, 1000);
+  ok("motion: a tween that starts after the present waits for its moment", delayed.valueAt(100) === 0 && delayed.valueAt(250) === Math.round(late.valueAt(1250)) && delayed.valueAt(400) === 100);
+
+  const back = new Tween(0, 360, ease.outBack).to(200, 0);
+  const sampled = tweenExpr(back, 0);
+  const backErr = Math.max(...Array.from({ length: 400 }, (_, ms) => Math.abs(sampled.valueAt(ms) - back.valueAt(ms))));
+  ok("motion: any other easing is sent as straight pieces, within a pixel", backErr <= 1, `${backErr.toFixed(2)} px, ${sampled.encode().length} B`);
+  ok("motion: overshoot and all", Math.max(...Array.from({ length: 360 }, (_, ms) => sampled.valueAt(ms))) > 205);
+
+  const spring = new Spring(0, { response: 380, damping: 0.55 }).to(120, 0);
+  const sprung = motionExpr(spring, 0, 1400);
+  const springErr = Math.max(...Array.from({ length: 1400 }, (_, ms) => Math.abs(sprung.valueAt(ms) - spring.valueAt(ms))));
+  ok("motion: a bouncy spring fits in one expression, within a pixel", springErr <= 1 && sprung.encode().length <= EXPRESSION_MAX_BYTES, `${springErr.toFixed(2)} px, ${sprung.encode().length} B`);
+  ok("motion: something that does not move is a constant", track(() => 17, 500).encode().length <= 3 && track(() => 17, 500).valueAt(99) === 17);
+});
+
+// ── display lists, drawn ─────────────────────────────────────────────────────
+await section("lists", () => {
+  const glasses = new CfwGlasses();
+  const at = (frame, x, y) => frame.levels[y * 640 + x];
+  // A screen with something on it, then a list over it.
+  for (let i = 0; i < 640 * 480; i++) glasses.screen[i] = 2;
+  const list = new SessionList();
+  const slide = tweenExpr(new Tween(10, 220, ease.outCubic).to(330, 0), 0);
+  list.roundRect(slide, 100, 120, 40, { fill: 9, border: 15, radius: 10 });
+  list.line(0, 300, 639, 300, 12);
+  list.fill({ x: 20, y: 400, width: E.progress(200).lerp(0, 300).toInt(), height: 10 }, 15);
+  glasses.upload(5, list.toResource());
+  glasses.setRoot(5);
+  const first = glasses.frame(0), last = glasses.frame(220), mid = glasses.frame(110);
+  ok("list: the root copies the screen buffer, then draws over it", at(first, 600, 20) === 2);
+  ok("list: a rectangle where its expression puts it, at each moment",
+     at(first, 70, 120) === 9 && at(first, 200, 120) === 2 && at(last, 390, 120) === 9 && at(last, 100, 120) === 2 && at(mid, slide.valueAt(110) + 60, 120) === 9);
+  ok("list: its outline is the border level, its corners are cut",
+     at(last, 330, 120) === 15 && at(last, 330, 100) === 2 && at(last, 340, 100) === 15);
+  ok("list: a line, end to end", at(first, 0, 300) === 12 && at(first, 639, 300) === 12);
+  ok("list: a clip that grows is a bar that fills", at(first, 25, 405) === 2 && at(mid, 150, 405) === 15 && at(mid, 200, 405) === 2 && at(last, 310, 405) === 15);
+  ok("list: the glasses keep redrawing while it moves, and stop when it is still", first.moving && mid.moving && !last.moving);
+  ok("list: frames are 11 ms apart, and end when the motion does", FRAME_MS === 11 && glasses.frameTimes().length === 21, glasses.frameTimes().length);
+
+  // An image, moved; brightness and transparency.
+  const tiny = imageResource([0, 15, 15, 0, 15, 15, 0, 0, 0], 3, 3);
+  glasses.upload(6, tiny);
+  const pic = new SessionList().image(6, E.time(100), 50, { transparent: true, brightness: 10 });
+  glasses.upload(7, pic.toResource()); glasses.setRoot(7);
+  const p0 = glasses.frame(0), p1 = glasses.frame(100);
+  ok("list: an image moves with its expression; transparent pixels leave the screen", at(p0, 1, 50) === 10 && at(p0, 0, 50) === 2 && at(p1, 101, 50) === 10 && at(p1, 1, 50) === 2);
+
+  // A window sliding over a tall image: a list that scrolls.
+  const strip = Array.from({ length: 20 * 200 }, (_, i) => Math.floor(i / 20 / 20) % 16);
+  glasses.upload(8, imageResource(strip, 20, 200));
+  const scroll = new SessionList().copy(8, 0, E.progress(100).lerp(0, 100).toInt(), 20, 60, 300, 200);
+  glasses.upload(9, scroll.toResource()); glasses.setRoot(9);
+  ok("list: a copy whose source moves scrolls", at(glasses.frame(0), 305, 200) === 0 && at(glasses.frame(100), 305, 200) === 5 && at(glasses.frame(100), 305, 259) === 7);
+  const outside = new SessionList().copy(8, 0, E.progress(100).lerp(0, 160).toInt(), 20, 60, 300, 200);
+  glasses.upload(10, outside.toResource()); glasses.setRoot(10);
+  ok("list: a copy that would leave its source is refused, and the glasses show the screen buffer", glasses.frame(100).refused !== undefined && at(glasses.frame(100), 600, 20) === 2);
+
+  // Nested lists, and a cycle.
+  const inner = new DisplayList().fill({ x: 0, y: 0, width: 10, height: 10 }, 7);
+  glasses.upload(11, inner.toResource());
+  const outer = new SessionList().list(11).list(11, { clip: { x: 5, y: 0, width: 2, height: 2 } });
+  glasses.upload(12, outer.toResource()); glasses.setRoot(12);
+  ok("list: a list draws another", at(glasses.frame(0), 3, 3) === 7);
+  glasses.upload(13, new DisplayList().list(14).toResource()); glasses.upload(14, new DisplayList().list(13).toResource()); glasses.setRoot(13);
+  ok("list: one that draws itself is refused", glasses.frame(0).refused !== undefined);
+});
+
+// ── a session ────────────────────────────────────────────────────────────────
+await section("session", () => {
+  let now = 0;
+  const session = new CfwSession(null, () => now);
+  const levels = new Uint8Array(640 * 480).fill(3);
+  session.screen(levels);
+  const screenBytes = session.bytesSince(0);
+  session.screen(levels);
+  ok("session: a whole screen crosses in bands under 64 KB, and the same screen again crosses nothing",
+     screenBytes > 150000 && session.bytesSince(0) === screenBytes && session.glasses.cacheBytes === 0 && session.glasses.screen[1000] === 3, `${screenBytes} B`);
+  const big = session.image("strip", new Uint8Array(300 * 300).fill(9), 300, 300);
+  const uploads = session.sent.filter((m) => m.type === MESSAGE.UPLOAD).length;
+  const again = session.image("strip", new Uint8Array(300 * 300).fill(9), 300, 300);
+  ok("session: an image is uploaded once, in chunks of a few kilobytes", big === again && session.sent.filter((m) => m.type === MESSAGE.UPLOAD).length === uploads && uploads > 10);
+  const list = new SessionList().roundRect(tweenExpr(new Tween(0, 200).to(100, 0), 0), 10, 50, 30, { fill: 15 });
+  now = 1000;
+  session.present(list);
+  const presentBytes = session.bytesSince(1000);
+  ok("session: a moving scene is a few hundred bytes to present", presentBytes < 400, `${presentBytes} B`);
+  now = 1100;
+  ok("session: the preview is the same bytes, drawn", session.frame().levels[20 * 640 + 110] === 15 && session.frame().moving);
+  now = 1300;
+  ok("session: and comes to rest", !session.frame().moving);
+});
+
+// ── the Bluetooth side, against a stand-in for the firmware's receiver ──────
+/**
+ * Two arms that behave as g2flash's message_transport.c does: private packets
+ * are checked, reassembled into records, applied, and acknowledged by each
+ * lens; the stock requests the session makes get the replies stock firmware
+ * gives. Everything that arrives is applied to a CfwGlasses of its own.
+ */
+function fakeG2(revision = "Faceclaw/45") {
+  const glasses = new CfwGlasses();
+  const log = [];
+  const arm = (side) => {
+    const listeners = [];
+    const notify = (bytes) => setTimeout(() => listeners.forEach((l) => l(bytes)), 1);
+    let stream = null;
+    return {
+      side, mtu: 247, listeners, notify,
+      onNotify: (l) => listeners.push(l),
+      close: async () => {},
+      write: async (p) => {
+        if (p[6] === 0xf0) {
+          // Firmware checks: header, sid, option bits, CRC.
+          const n = p.length;
+          if (p[0] !== 0xaa || p[1] !== 0x21 || p[3] !== n - 8 || p[4] !== 1 || p[5] !== 1 || p[7] !== 0 || (p[8] & ~0xc3) ||
+              crc16(p, 8, n - 2) !== (p[n - 2] | (p[n - 1] << 8))) { log.push("bad packet"); return; }
+          if (p[8] & 0x80) stream = { id: p[2], next: p[2], header: [], body: null };
+          if (!stream || stream.next !== p[2]) { log.push("out of sequence"); return; }
+          stream.next = (stream.next + 1) & 0xff;
+          for (let i = 9; i < n - 2; i++) {
+            if (stream.header.length < 5) { stream.header.push(p[i]); if (stream.header.length === 5) stream.body = []; continue; }
+            stream.body.push(p[i]);
+          }
+          const [flags, s0, s1, c0, c1] = stream.header;
+          const size = s0 | (s1 << 8), crc = c0 | (c1 << 8);
+          if (stream.body && stream.body.length === size) {
+            const message = Uint8Array.from(stream.body);
+            const ok = (flags & 3) === 3 && !(flags & 4) && crc16(message) === crc && (message[0] === 34 || message[0] === 11 || glasses.apply(message, performance.now()));
+            log.push(`${ok ? "ack" : "nack"} ${message[0]}`);
+            for (const lens of [1, 2]) {
+              const reply = [0xaa, 0x12, 0, 0, 1, 1, 0xf0, 0, ok ? 1 : 3, stream.id, 0, 0, lens, size & 255, size >> 8, crc & 255, crc >> 8];
+              reply[3] = reply.length + 2 - 8;
+              const check = crc16(reply, 8, reply.length);
+              notify(Uint8Array.from([...reply, check & 255, check >> 8]));
+            }
+            stream = null;
+          }
+          return;
+        }
+        // Stock frames: one-packet requests are all the session makes.
+        const [frame] = stockFramesIn(p);
+        const fields = pbFields(frame.pb.subarray(0, frame.pb.length - 2));
+        const magic = fields.get(2);
+        const reply = (sid, pb) => stockFrames(pb, sid, 0x00, 7).forEach(notify);
+        const vi = (x) => { const o = []; while (x >= 0x80) { o.push((x & 0x7f) | 0x80); x >>>= 7; } o.push(x); return o; };
+        const v = (f, x) => [...vi(f << 3), ...vi(x)];
+        const b = (f, bytes) => [...vi((f << 3) | 2), ...vi(bytes.length), ...bytes];
+        if (frame.sid === 0x80) { log.push(`auth ${side}`); reply(0x80, [...v(1, 4), ...v(2, magic), ...b(3, [])]); }
+        else if (frame.sid === 0x09 && fields.get(101)) log.push(`lease ${side} ${fields.get(101)[3]}`);
+        else if (frame.sid === 0x09) { log.push("settings"); reply(0x09, [...v(1, 2), ...v(2, magic), ...b(4, b(100, [...new TextEncoder().encode(revision)]))]); }
+        else if (frame.sid === 0xe0) log.push("heartbeat");
+      }
+    };
+  };
+  const left = arm("left"), right = arm("right");
+  /** A touch on the dashboard page: an EvenHub text event. */
+  const touch = (type) => {
+    const v = (f, x) => [f << 3, x];
+    const b = (f, bytes) => [(f << 3) | 2, bytes.length, ...bytes];
+    stockFrames([...v(1, 0), ...b(13, b(2, [...b(2, [100, 97, 115, 104]), ...v(3, type)]))], 0xe0, 0x01, 9).forEach(right.notify);
+  };
+  return { left, right, glasses, log, touch };
+}
+
+await section("bluetooth", async () => {
+  ok("ble: CRC-16/CCITT-FALSE", crc16(new TextEncoder().encode("123456789")) === 0x29b1);
+  const message = Uint8Array.from({ length: 700 }, (_, i) => i & 255);
+  const packets = privatePackets(message, 0x41, 247);
+  ok("ble: a message is cut into packets of at most the link's size, numbered on from the stream id",
+     packets.length === 4 && packets.every((p, i) => p.length <= 244 && p[2] === 0x41 + i) && (packets[0][8] & 0x80) && (packets[3][8] & 0x40) && !(packets[1][8] & 0xc0));
+  const ack = [0xaa, 0x12, 0, 11, 1, 1, 0xf0, 0, 1, 0x41, 0, 0, 2, 700 & 255, 700 >> 8, 0x34, 0x12];
+  const check = crc16(ack, 8, ack.length);
+  const parsed = parseAcks(Uint8Array.from([...ack, check & 255, check >> 8]));
+  ok("ble: an acknowledgement is read as the firmware writes it", parsed && parsed[0].stream === 0x41 && parsed[0].lens === 2 && parsed[0].size === 700 && parsed[0].crc === 0x1234 && !parsed[0].nack);
+  ok("ble: a damaged one is not", parseAcks(Uint8Array.from([...ack, check & 255, (check >> 8) ^ 1])) === null);
+
+  const g2 = fakeG2();
+  const link = new G2CfwLink({ left: g2.left, right: g2.right });
+  await link.start();
+  ok("ble: start authenticates both arms, reads the firmware, starts a session and takes the lease on both",
+     link.revision === "Faceclaw/45" && g2.log.includes("auth left") && g2.log.includes("auth right") && g2.log.includes("ack 34") &&
+     g2.log.includes("lease right 5") && g2.log.includes("lease left 5"), g2.log.join(", "));
+  const session = new CfwSession(link);
+  const art = new Uint8Array(640 * 480).map((_, i) => (i % 640) >> 6);
+  session.screen(art);
+  const strip = session.image("strip", Uint8Array.from({ length: 200 * 300 }, (_, i) => (i >> 9) & 15), 200, 300);
+  const list = new SessionList().copy(strip, 0, E.progress(300).lerp(0, 100).toInt(), 200, 120, 40, 40).roundRect(tweenExpr(new Tween(10, 250).to(300, 0), 0), 300, 120, 40, { border: 15, radius: 12 });
+  session.present(list);
+  await link.send(Uint8Array.of(28)); // wait for everything before it
+  const same = (t) => { const a = session.glasses.frame(t).levels, b = g2.glasses.frame(t).levels; return a.every((v, i) => v === b[i]); };
+  ok("ble: the glasses end up with exactly what the preview drew, at every moment",
+     same(0) && same(120) && same(400) && !g2.log.some((l) => l.startsWith("nack") || l === "bad packet" || l === "out of sequence"), g2.log.filter((l) => !l.startsWith("ack")).join(", "));
+  const heard = [];
+  link.onGesture((g) => heard.push(g));
+  g2.touch(2); g2.touch(0); g2.touch(3); g2.touch(1);
+  await new Promise((r) => setTimeout(r, 30));
+  ok("ble: touches on the page arrive as gestures", heard.join(",") === "scroll-down,tap,double-tap,scroll-up", heard.join(","));
+  await link.stop();
+  ok("ble: stop cleans up and gives the lease back", g2.log.includes("ack 11") && g2.log.includes("lease left 6"));
+
+  const stock = fakeG2("");
+  let refused = false;
+  try { await new G2CfwLink({ left: stock.left, right: stock.right }).start(); } catch { refused = true; }
+  ok("ble: glasses without the custom firmware are refused before anything is drawn", refused && !stock.log.some((l) => l.startsWith("ack")));
+});
+
+window.__done = true;
+</script></body></html>

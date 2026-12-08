@@ -1,85 +1,61 @@
-import {
-  Spring, appear, fadeGray, gray as G, grid, hintBar, icon, inset, panel, radius as R, snap,
-  springs, stagger, statusBar, type as T
-} from "../glyph/index.js";
-import type { GlyphIconName, GlyphRaster, Rect, Screen } from "../glyph/index.js";
-import { FOOTER, rect } from "./kit.js";
+import { TILE_NONE, grid, snap, textSlot } from "../glyph/index.js";
+import type { Screen } from "../glyph/index.js";
+import { HEAD, header, rect } from "./kit.js";
 
 /**
- * Home — a grid of apps.
+ * Home — a grid of apps, and not one pixel of it drawn.
  *
- * Three things to notice. The tiles arrive one after another, from nothing
- * but the screen's age (`stagger`). The focus ring is on two springs, so three
- * quick scrolls move it as one continuous sweep rather than three hops. And a
- * tap does not switch screens so much as open the tile: the app grows out of
- * the tile's own rect (`expand`), and a double tap folds it back in.
+ * The page is seven text containers: the title line and six cells, each with
+ * a box the glasses draw round it. It reaches the glasses whole, in the one
+ * call that builds the page. Moving the focus is two text updates — the cell
+ * being left goes dim, the cell being entered goes bright — and a text update
+ * is the cheapest thing the link carries, so the focus has moved about a
+ * tenth of a second after the touch.
+ *
+ * A launcher is something you pass through on the way to something else. It
+ * should cost nothing, so this one is told not to have image containers at
+ * all: `layout: TILE_NONE`.
  */
 
 export interface AppTile {
-  /** Shown on the tile — and the name of the screen it opens. */
+  /** Shown in the cell — and the name of the screen it opens. */
   name: string;
-  icon: GlyphIconName;
+  /** One short line under the name. */
   status: string;
 }
 
-function tile(g: GlyphRaster, r: Rect, app: AppTile, focused: boolean): void {
-  panel(g, r, { radius: R.lg });
-  icon(g, app.icon, r.x + 27, r.y + 30, 28, focused ? G.max : G.strong);
-  g.text(app.name, r.x + 14, r.y + r.height - 35, T.title, focused ? G.max : G.primary, "left", "middle");
-  g.text(app.status, r.x + 14, r.y + r.height - 16, T.caption, G.tertiary, "left", "middle");
-}
-
 export function launcherScreen(apps: readonly AppTile[]): Screen {
-  const tiles = grid(rect(22, 38, 532, 218), 3, 2, 12).map(snap);
-  const fx = new Spring(tiles[0].x, springs.snappy);
-  const fy = new Spring(tiles[0].y, springs.snappy);
+  const cells = grid(rect(24, 60, 528, 180), 3, 2, 12).map(snap);
+  const slots = cells.map((cell, i) => ({
+    ...textSlot(`app${i}`, cell.x, cell.y, cell.width, 2, { border: 1, borderColor: 6, radius: 10, padding: 13 }),
+    height: cell.height
+  }));
   let focused = 0;
-  let visits = 0;
 
   return {
     name: "Home",
-
-    onEnter() { visits++; },
+    layout: TILE_NONE,
+    text: [...slots, HEAD],
 
     onInput(event, app) {
       if (event.type === "scroll-down" || event.type === "scroll-up") {
-        const next = focused + (event.type === "scroll-down" ? 1 : -1);
-        if (next < 0 || next >= apps.length) {
-          // Nothing that way: the ring leans on the edge and comes back.
-          fx.nudge(next < 0 ? -420 : 420, app.now);
-          return true;
-        }
-        focused = next;
-        fx.to(tiles[next].x, app.now);
-        fy.to(tiles[next].y, app.now);
+        focused = Math.min(apps.length - 1, Math.max(0, focused + (event.type === "scroll-down" ? 1 : -1)));
         return true;
       }
       if (event.type === "tap") {
-        app.push(apps[focused].name, { transition: { kind: "expand", origin: tiles[focused], radius: R.lg } });
+        // In the preview the app grows out of its cell. On the glasses a
+        // screen with words in it arrives all at once.
+        app.push(apps[focused].name, { transition: { kind: "expand", origin: cells[focused], radius: 10 } });
         return true;
       }
-      return false;
+      return event.type === "double-tap";
     },
 
-    render({ g, now, age }) {
-      statusBar(g, rect(22, 12, 532, 15), { title: "Glyph", time: "14:32", battery: 0.72, signal: 4, icons: ["bluetooth"] });
-
-      // Only the first arrival is an entrance. Coming back from an app, the
-      // tiles are simply there — one of them is what the app is folding into.
-      const intro = visits <= 1 ? age : Infinity;
+    render({ say }) {
+      say("head", header("Glyph", "14:32"), 2);
       apps.forEach((app, i) => {
-        if (i >= tiles.length) return;
-        appear(g, tiles[i], stagger(i, intro, { each: 55, duration: 320 }), (layer) => tile(layer, tiles[i], app, i === focused));
+        if (i < slots.length) say(`app${i}`, `${i === focused ? "●" : "○"} ${app.name}\n${app.status}`, i === focused ? 4 : 1);
       });
-
-      const ring = snap({ x: fx.valueAt(now), y: fy.valueAt(now), width: tiles[0].width, height: tiles[0].height });
-      const level = fadeGray(G.max, stagger(apps.length, intro, { each: 55, duration: 320 }));
-      if (level > 0) g.roundRect(inset(ring, -3), R.lg + 3, { stroke: level, width: 1.5 });
-
-      g.hline(FOOTER.x, FOOTER.x + FOOTER.width, 265, G.hairline);
-      hintBar(g, FOOTER, [
-        { gesture: "scroll-down", label: "NEXT" }, { gesture: "scroll-up", label: "PREVIOUS" }, { gesture: "tap", label: "OPEN" }
-      ]);
     }
   };
 }

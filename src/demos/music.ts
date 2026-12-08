@@ -1,104 +1,108 @@
 import {
-  StateTransition, Tween, ease, equalizer, formatDuration, gray as G, icon, iconMorph, morphText,
-  requestFrame, ripple, swap, type as T, waveform
+  StateTransition, Tween, ease, formatDuration, iconMorph, nativeBar, nativeSlide, nativeSpark, region, regions,
+  requestFrame, requestFrameAt, swap, textSlot
 } from "../glyph/index.js";
 import type { GlyphRaster, Rect, Screen } from "../glyph/index.js";
-import { chrome, rect } from "./kit.js";
+import { FOOT, HEAD, chrome } from "./kit.js";
 
 /**
  * Music — now playing.
  *
- * A tap turns the play icon into the pause icon by bending one outline into
- * the other (`iconMorph`). A scroll changes track: the artwork is pushed out
- * by the next one (`swap`), the title and artist re-letter themselves
- * (`morphText`), and the skip arrow that was used answers with a `ripple`.
- * The equalizer does not stop dead when the music does — its level is a tween,
- * so the bars sink.
+ * Two small pictures: the cover, and the button. The cover is flat shapes in
+ * three or four grays, because that is what compresses — a photograph the
+ * same size would take ten times as long to arrive. The button bends from
+ * play into pause in the preview (`iconMorph`); on the glasses it is one
+ * update a fifth of a second after the tap.
+ *
+ * Everything that moves while the music plays is text. The levels are a row
+ * of block characters (`nativeSpark`), the position is a bar of them
+ * (`nativeBar`), and both are sent as often as the link's ration for text
+ * allows — ten or twelve times a second by default — at a cost of a few dozen bytes
+ * each. An equaliser drawn as an image could not be kept moving at all.
  */
 
-interface Track { title: string; artist: string; seconds: number; paint: (ctx: CanvasRenderingContext2D, size: number) => void; }
+interface Track { title: string; artist: string; seconds: number; cover: (g: GlyphRaster, r: Rect) => void; }
 
+// Covers are flat shapes on whole pixels: rows that repeat, which is what
+// crosses the link small. One circle each, at most — a curve is all edge.
 const TRACKS: Track[] = [
   {
     title: "Harbour Lights", artist: "The Evening Tide", seconds: 214,
-    paint(ctx, s) {
-      const sky = ctx.createLinearGradient(0, 0, 0, s);
-      sky.addColorStop(0, "#555"); sky.addColorStop(0.55, "#bbb"); sky.addColorStop(0.56, "#333"); sky.addColorStop(1, "#000");
-      ctx.fillStyle = sky; ctx.fillRect(0, 0, s, s);
-      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(s * 0.5, s * 0.42, s * 0.17, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#ddd";
-      for (let i = 0; i < 6; i++) ctx.fillRect(s * (0.5 - 0.2 + i * 0.03), s * (0.62 + i * 0.055), s * (0.4 - i * 0.06), s * 0.02);
+    cover(g, r) {
+      g.rect(r, { fill: 3 });
+      g.circle(r.x + r.width / 2, r.y + 44, 22, { fill: 15 });
+      g.rect({ x: r.x, y: r.y + 66, width: r.width, height: r.height - 66 }, { fill: 0 });
+      for (let i = 0; i < 5; i++) g.rect({ x: r.x + 26 + i * 6, y: r.y + 72 + i * 8, width: r.width - 52 - i * 12, height: 3 }, { fill: 11 });
     }
   },
   {
     title: "Slack Water", artist: "Marta Riva", seconds: 187,
-    paint(ctx, s) {
-      ctx.fillStyle = "#111"; ctx.fillRect(0, 0, s, s);
-      for (let i = 7; i >= 1; i--) {
-        ctx.fillStyle = i % 2 ? "#eee" : "#222";
-        ctx.beginPath(); ctx.arc(s * 0.62, s * 0.4, (s * 0.11) * i, 0, Math.PI * 2); ctx.fill();
+    cover(g, r) {
+      g.rect(r, { fill: 1 });
+      for (let i = 0; i < 6; i++) {
+        const inset = 6 + i * 9;
+        g.rect({ x: r.x + inset, y: r.y + inset, width: r.width - 2 * inset, height: r.height - 2 * inset }, { fill: i % 2 ? 2 : 12 });
       }
     }
   },
   {
     title: "Night Ferry", artist: "Outer Mark", seconds: 243,
-    paint(ctx, s) {
-      const sea = ctx.createLinearGradient(0, 0, s, s);
-      sea.addColorStop(0, "#000"); sea.addColorStop(1, "#888");
-      ctx.fillStyle = sea; ctx.fillRect(0, 0, s, s);
-      ctx.strokeStyle = "#fff"; ctx.lineWidth = s * 0.035;
-      for (let i = -4; i < 8; i++) { ctx.beginPath(); ctx.moveTo(i * s * 0.2, s); ctx.lineTo(i * s * 0.2 + s * 0.6, s * 0.45); ctx.stroke(); }
-      ctx.fillStyle = "#000"; ctx.fillRect(0, 0, s, s * 0.45);
-      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(s * 0.72, s * 0.24, s * 0.1, 0, Math.PI * 2); ctx.fill();
+    cover(g, r) {
+      g.rect(r, { fill: 0 });
+      for (let i = 0; i < 7; i++) g.rect({ x: r.x + 8 + i * 15, y: r.y + 56 + ((i * 5) % 3) * 6, width: 9, height: r.height - 56 }, { fill: i % 2 ? 6 : 10 });
+      g.circle(r.x + 82, r.y + 28, 13, { fill: 15 });
+      g.circle(r.x + 76, r.y + 24, 11, { fill: 0 });
     }
   }
 ];
 
-/** A repeatable stand-in for a track's loudness, 0..1 per slice. */
-function envelope(seed: number, count = 72): number[] {
-  let state = seed * 9301 + 49297;
-  const next = (): number => { state = (state * 9301 + 49297) % 233280; return state / 233280; };
-  return Array.from({ length: count }, (_, i) => 0.2 + 0.8 * Math.abs(Math.sin(i * 0.21 + seed)) * (0.45 + 0.55 * next()));
+const ART = region(24, 46, 112, 112, { name: "art" });
+const BUTTON = region(496, 44, 56, 56, { name: "button", live: true });
+const BANDS = 16;
+
+/** A repeatable stand-in for the loudness of each band at a moment. */
+function spectrum(seed: number, beat: number): number[] {
+  return Array.from({ length: BANDS }, (_, band) => {
+    const a = Math.sin(band * 0.9 + seed * 1.7 + beat * 0.71);
+    const b = Math.sin(band * 0.37 + beat * 1.13 + seed);
+    return Math.min(1, Math.max(0.08, (0.55 + 0.45 * a * b) * (1.15 - band / (BANDS * 1.5))));
+  });
 }
 
-const ART: Rect = rect(30, 56, 132, 132);
-const PLAY = { x: 367, y: 226 };
-
 export function musicScreen(): Screen {
-  const track = new StateTransition<number>(0, 520, ease.move);
-  const mode = new StateTransition<"play" | "pause">("pause", 300, ease.move);
-  const loudness = new Tween(0, 500, ease.outCubic);
+  const track = new StateTransition<number>(0, 320, ease.outCubic);
+  const mode = new StateTransition<"play" | "pause">("pause", 240, ease.move);
+  const loudness = new Tween(0, 450, ease.outCubic);
   let direction = 1;
   // Playback position is where it was at the last change, plus the time since.
   let position = 96_000;
   let since = 0;
-  let skipped = { at: -1e9, side: 1 };
 
-  const covers = new Map<number, HTMLCanvasElement>();
-  const cover = (index: number): HTMLCanvasElement => {
-    let canvas = covers.get(index);
-    if (!canvas) {
-      canvas = document.createElement("canvas");
-      canvas.width = 264; canvas.height = 264;
-      TRACKS[index].paint(canvas.getContext("2d")!, 264);
-      covers.set(index, canvas);
-    }
-    return canvas;
-  };
-  const envelopes = TRACKS.map((_, i) => envelope(i + 3));
-  const played = (now: number): number =>
-    Math.min(TRACKS[track.state].seconds * 1000, position + (mode.state === "play" ? now - since : 0));
+  const playing = (): boolean => mode.state === "play";
+  const positionAt = (now: number): number =>
+    Math.min(TRACKS[track.state].seconds * 1000, position + (playing() ? now - since : 0));
 
   return {
     name: "Music",
+    layout: regions("music", [ART, BUTTON]),
+    // In order of importance: when several change at once, that is the order they are sent in.
+    text: [
+      textSlot("title", 152, 44, 332),
+      textSlot("artist", 152, 71, 332),
+      textSlot("levels", 152, 104, 400),
+      textSlot("position", 152, 134, 400),
+      textSlot("next", 24, 180, 528),
+      HEAD,
+      FOOT
+    ],
 
     onInput(event, app) {
       const now = app.now;
       if (event.type === "tap") {
-        position = played(now);
+        position = positionAt(now);
         since = now;
-        mode.go(mode.state === "play" ? "pause" : "play", now);
-        loudness.to(mode.state === "play" ? 1 : 0, now, mode.state === "play" ? 400 : 700);
+        mode.go(playing() ? "pause" : "play", now);
+        loudness.to(playing() ? 1 : 0, now);
         return true;
       }
       if (event.type === "scroll-down" || event.type === "scroll-up") {
@@ -106,55 +110,40 @@ export function musicScreen(): Screen {
         track.go((track.state + direction + TRACKS.length) % TRACKS.length, now);
         position = 0;
         since = now;
-        skipped = { at: now, side: direction };
         return true;
       }
       return false;
     },
 
-    render({ g, now }) {
-      const playing = mode.state === "play";
-      if (playing) requestFrame();
-      const song = track.at(now);
-      const state = mode.at(now);
-      const current = TRACKS[track.state];
-
-      chrome(g, "Music", [
-        { gesture: "tap", label: playing ? "PAUSE" : "PLAY" }, { gesture: "scroll-down", label: "NEXT" },
-        { gesture: "scroll-up", label: "PREVIOUS" }, { gesture: "double-tap", label: "BACK" }
-      ]);
-      morphText(g, `${song.from + 1} / ${TRACKS.length}`, `${song.to + 1} / ${TRACKS.length}`, song.t, 554, 21, T.micro, G.secondary, "right", "middle");
-
-      // ── Artwork: the next cover pushes this one out ─────────────────────
-      const art = (index: number) => (layer: GlyphRaster, r: Rect): void => {
-        layer.image(cover(index), r, { dither: "ordered", radius: 10, maxLevel: 11 });
-      };
-      swap(g, ART, song.t, art(song.from), art(song.to), { direction });
-      g.roundRect(ART, 10, { stroke: G.border, width: 1 });
-
-      // ── What is playing ─────────────────────────────────────────────────
-      g.text(playing ? "NOW PLAYING" : "PAUSED", 180, 62, T.label, G.tertiary, "left", "middle");
-      morphText(g, TRACKS[song.from].title, TRACKS[song.to].title, song.t, 180, 86, T.headline, G.max, "left", "middle");
-      morphText(g, TRACKS[song.from].artist, TRACKS[song.to].artist, song.t, 180, 109, T.body, G.secondary, "left", "middle");
-
-      const at = played(now);
-      const progress = at / (current.seconds * 1000);
-      waveform(g, rect(180, 128, 374, 38), envelopes[track.state], { progress });
-      g.text(formatDuration(at / 1000), 180, 180, T.numeral, G.primary, "left", "middle");
-      g.text(`-${formatDuration(current.seconds - at / 1000)}`, 554, 180, T.numeral, G.tertiary, "right", "middle");
-
-      // ── Transport ───────────────────────────────────────────────────────
-      const flash = (now - skipped.at) / 500;
-      icon(g, "skip-back", PLAY.x - 70, PLAY.y, 20, G.secondary);
-      icon(g, "skip-forward", PLAY.x + 70, PLAY.y, 20, G.secondary);
-      ripple(g, PLAY.x + skipped.side * 70, PLAY.y, 22, flash, { rings: 1 });
-      g.circle(PLAY.x, PLAY.y, 22, { stroke: G.max, width: 1.5 });
-      iconMorph(g, state.from === "play" ? "pause" : "play", state.to === "play" ? "pause" : "play", state.t, PLAY.x + (1 - (state.to === "play" ? state.t : 1 - state.t)) * 2, PLAY.y, 22, G.max);
-
-      // ── Levels that sink rather than stop ───────────────────────────────
+    render({ g, now, say }) {
+      const which = track.at(now);
+      const current = TRACKS[which.to];
+      const at = positionAt(now);
       const level = loudness.valueAt(now);
-      equalizer(g, rect(30, 198, 132, 54), Array.from({ length: 11 }, (_, i) =>
-        level * Math.max(0.06, Math.min(1, 0.42 + 0.3 * Math.sin(now / 190 + i * 0.9) + 0.26 * Math.sin(now / 83 + i * 1.7)))), { segments: 7 });
+      // The levels move for as long as the music does, which no tween knows
+      // about: ask for the next frame. The position changes on the second, and
+      // says so, so that it lands on the second.
+      if (playing()) { requestFrame("ambient"); requestFrameAt(now + (1000 - (at % 1000))); }
+
+      chrome(say, "Music", `${which.to + 1} of ${TRACKS.length}`,
+        playing() ? "Tap: pause" : "Tap: play", "↓ Next", "↑ Previous", "Double tap: back");
+
+      const art = (track: Track) => (layer: GlyphRaster, r: Rect): void => { layer.clipRect(r); track.cover(layer, r); };
+      swap(g, ART, which.t, art(TRACKS[which.from]), art(current), { direction });
+
+      const button = mode.at(now);
+      g.circle(BUTTON.x + 28, BUTTON.y + 28, 26, { stroke: 9, width: 1 });
+      iconMorph(g, button.from === "play" ? "pause" : "play", button.to === "play" ? "pause" : "play", button.t, BUTTON.x + 28, BUTTON.y + 28, 26);
+
+      // The new title glides in from the right: a few leading spaces, fewer each frame.
+      say("title", nativeSlide(current.title, which.t, 72));
+      say("artist", current.artist, 2);
+      // Twelve beats a second is plenty for something read out of the corner of an eye.
+      const beat = Math.floor(at / 83);
+      say("levels", nativeSpark(spectrum(which.to, beat).map((v) => v * level), { max: 1 }), level > 0.02 ? 4 : 1);
+      say("position", `${formatDuration(at / 1000)}  ${nativeBar(at / (current.seconds * 1000), 12)}  ${formatDuration(current.seconds)}`, 2);
+      const upNext = TRACKS[(which.to + 1) % TRACKS.length];
+      say("next", `Next  ·  ${upNext.title}  ·  ${upNext.artist}`, 1);
     }
   };
 }

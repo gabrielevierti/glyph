@@ -85,26 +85,118 @@ export interface Tile {
     id: number;
     name: string;
     rect: Rect;
-    /** Packed 4-bit gray, two pixels per byte, high nibble first. */
+    /**
+     * Packed 4-bit gray, two pixels per byte, high nibble first. Where another
+     * tile sits in front, the hidden pixels are zero.
+     */
     pixels: Uint8Array;
     /** FNV-1a hash of `pixels`, used for dirty-tile diffing. */
     hash: number;
+    /** Stacking order; larger is in front. */
+    z?: number;
+    /** From a region marked `live`: sent ahead of the others. */
+    live?: boolean;
 }
 export interface TileSlot {
     id: number;
+    /** Container name, 1 to 16 characters. */
     name: string;
     x: number;
     y: number;
-    /** Tile width. Must be even — Gray4 packs two pixels per byte. */
+    /** Tile width, 20 to 288. Must be even — Gray4 packs two pixels per byte. */
     width: number;
+    /** Tile height, 20 to 144. */
     height: number;
+    /** Stacking order; larger is in front. */
     zOrder: number;
+    /** Holds what moves, so it is sent first. */
+    live?: boolean;
 }
+/**
+ * A place on the screen for text the glasses draw themselves, in their own
+ * font. See `native.ts`. Make one with `textSlot()`.
+ */
+export interface TextSlot extends Rect {
+    /** Container name, 1 to 16 characters, unique on the page. `say()` refers to the slot by it. */
+    name: string;
+    /** How the text sits in the slot. Centre and right are approximate: they are made of spaces. */
+    align?: "left" | "center" | "right";
+    /**
+     * A box round the slot, drawn by the glasses just inside its rectangle: the
+     * line's width, 0 (none, the default) to 5.
+     */
+    border?: number;
+    /** The box's gray level, 0 to 15. Default 15. */
+    borderColor?: number;
+    /** The box's corner radius, 0 to 10. */
+    radius?: number;
+    /** Space between the box and the text, 0 to 32, on every side. */
+    padding?: number;
+    /**
+     * Let the glasses scroll it. Say more than fits and a swipe moves the text a
+     * line — on the glasses, with nothing crossing the link, so it answers the
+     * finger at once however long the text is. The slot takes the page's input
+     * to do it: a swipe reaches the app only when there is nowhere further to
+     * go, as `scroll-up` at the top and `scroll-down` at the end; taps arrive as
+     * ever. One slot on a page may scroll, and not beside a `list`. Saying
+     * something new in it starts it again from the top.
+     */
+    scroll?: boolean;
+}
+/**
+ * A list the glasses draw and move through themselves. Make one with
+ * `listSlot()`.
+ *
+ * The rows are words in the glasses' font, 40 pixels apart; the one in focus
+ * is bright, with a box round it, and a swipe moves the focus — and scrolls
+ * the list, when it is longer than its rectangle — without a byte crossing
+ * the link. The app hears nothing until a tap, which arrives as
+ * `{ type: "select", index }`.
+ *
+ * The price is that it is the firmware's list, not yours: no styling a row, no
+ * knowing which is in focus before the tap, and no changing a row without
+ * building the page again (`app.relayout()`).
+ */
+export interface ListSlot extends Rect {
+    /** Container name, 1 to 16 characters, unique on the page. */
+    name: string;
+    /** The rows: 1 to 20 of them, each at most 64 characters. One that is too wide is cut off at the edge. */
+    items: readonly string[];
+    /** How wide a row — and the box round the one in focus — is. Default: the list's width inside its padding. 0 fits each box to its words. */
+    itemWidth?: number;
+    /** Draw a box round the row in focus. Default true; without it the row is only brighter. */
+    focusBox?: boolean;
+    /** A box round the whole list: the line's width, 0 (none, the default) to 5. */
+    border?: number;
+    /** That box's gray level, 0 to 15. Default 15. */
+    borderColor?: number;
+    /** Its corner radius, 0 to 10. */
+    radius?: number;
+    /** Space between the box and the rows, 0 to 32, on every side. */
+    padding?: number;
+}
+/** What a text slot has been told to show. */
+export interface SaidText {
+    /** The slot's name. */
+    name: string;
+    content: string;
+    /** 0 dimmest to 4 brightest. */
+    brightness: number;
+}
+/**
+ * Where the containers of a page go: up to four image tiles, each at most
+ * 288×144, up to seven text slots, and perhaps a list. Tiles need not cover
+ * the surface, and may overlap. Build one with `regions()`.
+ */
 export interface TileLayout {
     name: string;
     /** What this shape is good at, shown in the dev preview. */
     note?: string;
     tiles: TileSlot[];
+    /** Text the glasses draw themselves. Always in front of the tiles. */
+    texts?: TextSlot[];
+    /** A list the glasses draw and move through themselves. It takes the page's input. */
+    list?: ListSlot;
 }
 /** One resolved screen: the whole framebuffer plus its tiling. */
 export interface Frame {
@@ -113,6 +205,10 @@ export interface Frame {
     /** One byte per pixel, values 0..15, row-major. */
     pixels: Uint8Array;
     tiles: Tile[];
+    /** The layout the tiles were cut to. */
+    layout?: TileLayout;
+    /** What each text slot should say. Slots not listed are blank. */
+    texts?: SaidText[];
 }
 /** A canvas factory. Injected so the raster can run outside a browser. */
 export type CanvasFactory = (w: number, h: number) => HTMLCanvasElement;

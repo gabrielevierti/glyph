@@ -1,0 +1,92 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body style="margin:0;background:#000">
+<canvas id="c" width="640" height="560"></canvas>
+<script type="module">
+// Films the custom-firmware launcher as the glasses would draw it: a frame
+// every 11 ms, on a clock stepped by hand. tools/cfw-film.mjs pulls the frames.
+import { loadFontSet } from "/src/glyph/index.ts";
+import { CfwSession, FRAME_MS } from "/src/cfw/index.ts";
+import { CfwLauncher } from "/examples/cfw/launcher.ts";
+import { CfwNavigate } from "/examples/cfw/navigate.ts";
+import { CfwMusic } from "/examples/cfw/music.ts";
+import { CfwPanel } from "/examples/cfw/panel.ts";
+import { REACTION_MS } from "/examples/cfw/kit.ts";
+
+const SCENES = {
+  panel: { make: (s, f) => new CfwPanel(s, f), length: 3400, story: [], caption: "THE WHOLE PANEL" },
+  launcher: {
+    make: (s, f) => new CfwLauncher(s, f), length: 10600, caption: "A LAUNCHER",
+    story: [
+      [700, "down"], [1150, "down"], [1600, "down"], [2050, "down"], [2900, "up"], [3350, "up"],
+      [4200, "down"], [4330, "down"], [4460, "down"], [4590, "down"], [5600, "tap"],
+      [6700, "up"], [6830, "up"], [6960, "up"], [7090, "up"], [7220, "up"], [7350, "up"], [8400, "down"], [9300, "tap"]
+    ]
+  },
+  navigate: { make: (s, f) => new CfwNavigate(s, f), length: 9200, story: [], caption: "NAVIGATION" },
+  music: { make: (s, f) => new CfwMusic(s, f), length: 9000, story: [[5200, "tap"], [6800, "tap"]], caption: "MUSIC" }
+};
+const name = new URLSearchParams(location.search).get("scene") ?? "launcher";
+const scene = SCENES[name];
+const STORY = scene.story, LENGTH = scene.length;
+
+const font = await loadFontSet("/fonts/inter.json");
+let now = 0;
+const session = new CfwSession(null, () => now);
+const app = scene.make(session, font);
+app.start(0);
+const startBytes = session.bytesSince(0);
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const image = ctx.createImageData(640, 480);
+let next = 0, lastTouch = null, lastSend = 0;
+const times = [];
+for (let t = 0; t <= LENGTH; t += FRAME_MS) times.push(t);
+window.__count = times.length;
+
+window.__frames = (from, count) => {
+  const out = [];
+  for (let i = from; i < Math.min(times.length, from + count); i++) {
+    const t = times[i];
+    while (next < STORY.length && STORY[next][0] <= t) {
+      const [at, gesture] = STORY[next++];
+      now = at;
+      const before = session.bytesSince(0);
+      app.input(gesture, at);
+      lastTouch = { at, gesture, bytes: session.bytesSince(0) - before };
+    }
+    now = t;
+    const before = session.bytesSince(0);
+    app.tick?.(t);
+    if (session.bytesSince(0) > before) lastSend = { at: t, bytes: session.bytesSince(0) - before };
+    const frame = session.frame();
+    for (let p = 0; p < 640 * 480; p++) {
+      const v = frame.levels[p];
+      image.data[p * 4] = v * 4; image.data[p * 4 + 1] = v * 17; image.data[p * 4 + 2] = v * 9; image.data[p * 4 + 3] = 255;
+    }
+    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 640, 560);
+    ctx.putImageData(image, 0, 0);
+    ctx.fillStyle = "#0b1410"; ctx.fillRect(0, 480, 640, 80);
+    ctx.font = "600 13px ui-monospace, monospace";
+    ctx.fillStyle = "#8fe3b8";
+    ctx.fillText(`${scene.caption} · CUSTOM FIRMWARE · 640×480 · 90 FPS · SIMULATED`, 16, 504);
+    ctx.fillStyle = "#6f8f80";
+    if (lastTouch && t - lastTouch.at < 900) {
+      const arrived = t >= lastTouch.at + REACTION_MS;
+      ctx.fillStyle = "#cfe";
+      ctx.fillText(`${lastTouch.gesture.toUpperCase()} → ${lastTouch.bytes} B SENT · ${arrived ? "MOVING ON THE GLASSES" : "ON ITS WAY"}`, 16, 528);
+    } else {
+      if (lastSend && t - lastSend.at < 500) { ctx.fillStyle = "#cfe"; ctx.fillText(`PHONE → ${lastSend.bytes} B SENT · THE GLASSES MOVE IT`, 16, 528); }
+      else ctx.fillText(frame.moving ? "MOVING ON THE GLASSES · NOTHING SENT" : "STILL · NOTHING SENT", 16, 528);
+    }
+    ctx.fillStyle = "#6f8f80";
+    ctx.fillText(`${(t / 1000).toFixed(2)} s   art sent once: ${(startBytes / 1024).toFixed(0)} KB`, 16, 550);
+    const px = ctx.getImageData(0, 0, 640, 560).data;
+    const rgb = new Uint8Array(640 * 560 * 3);
+    for (let p = 0, q = 0; p < px.length; p += 4) { rgb[q++] = px[p]; rgb[q++] = px[p + 1]; rgb[q++] = px[p + 2]; }
+    let s = ""; for (let k = 0; k < rgb.length; k += 0x8000) s += String.fromCharCode(...rgb.subarray(k, k + 0x8000));
+    out.push(btoa(s));
+  }
+  return out;
+};
+window.__summary = () => ({ frames: times.length, startBytes, total: session.bytesSince(0), messages: session.sent.length });
+window.__ready = true;
+</script></body></html>

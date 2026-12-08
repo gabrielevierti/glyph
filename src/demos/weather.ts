@@ -1,28 +1,32 @@
 import {
-  StateTransition, Tween, appear, ease, gray as G, icon, iconDrawOn, interval, lerp, lerpValues,
-  lineChart, morphText, odometer, segmentedControl, stagger, stat, type as T
+  StateTransition, ease, iconDrawOn, lerpValues, matrixText, nativeColumns, nativeSpark, region, regions,
+  stagger, textSlot
 } from "../glyph/index.js";
-import type { GlyphIconName, Screen } from "../glyph/index.js";
-import { chrome, rect } from "./kit.js";
+import type { Screen } from "../glyph/index.js";
+import { FOOT, HEAD, chrome } from "./kit.js";
 
 /**
- * Weather — one chart, three measurements, two time spans.
+ * Weather — one picture, drawn once, and a chart made of text.
  *
- * Nothing on this screen is swapped for something else. Changing tab blends
- * the old series into the new one point by point (`lerpValues`), along with
- * the scale it is plotted against, so the line bends into its new shape.
- * Changing span does the same between twenty-four hourly values and seven
- * daily ones — series of different lengths are resampled to meet. The big
- * figure is an `odometer` following a tween; the labels are `morphText`.
+ * The sun and the big figure are pixels: one small image container, sent when
+ * the screen opens and never again. Everything else is said, not drawn — and
+ * that includes the chart. The glasses' font has block characters in eight
+ * heights, so twenty-four of them in a row are a day of temperatures
+ * (`nativeSpark`), and changing what the chart shows is a text update: 60 ms,
+ * where redrawing a chart as an image would be four times that.
+ *
+ * Which means the chart can afford to move. It rises from the floor as the
+ * screen opens. Changing tab blends the old series into the new one
+ * (`lerpValues`) over half a second, and on the glasses that is six or seven
+ * updates one after another — the columns are seen to rise and fall, not to
+ * be replaced.
  */
 
 type Span = "day" | "week";
 
-const TABS = ["TEMP", "RAIN", "WIND"] as const;
-const UNITS = ["°", "%", "km/h"];
-const NOW = [29, 10, 14];
+const TABS = ["Temp", "Rain", "Wind"] as const;
 const DETAIL = ["Feels like 31°", "Dry until Thursday", "North-west, gusts 22"];
-const FORMAT = [(v: number) => `${Math.round(v)}°`, (v: number) => `${Math.round(v)}%`, (v: number) => `${Math.round(v)}`];
+const UNIT = ["°", "%", " km/h"];
 
 const DATA: Record<Span, number[][]> = {
   day: [
@@ -36,39 +40,51 @@ const DATA: Record<Span, number[][]> = {
     [14, 9, 22, 27, 18, 11, 8]
   ]
 };
-const RANGE: Record<Span, Array<[number, number]>> = {
-  day: [[18, 33], [0, 100], [0, 30]],
-  week: [[20, 35], [0, 100], [0, 30]]
+// What the bottom and the top of a column stand for. Close to the data, so the shape uses the whole height of a character.
+const RANGE: Array<[number, number]> = [[18, 32], [0, 85], [3, 27]];
+const AXIS: Record<Span, string> = {
+  day: nativeColumns([[0, "00"], [120, "06"], [240, "12"], [360, "18"], [455, "24"]]),
+  week: nativeColumns(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day, i) => [i * 67 + 12, day] as const))
 };
-const LABELS: Record<Span, string[]> = {
-  day: ["00", "06", "12", "18", "24"],
-  week: ["M", "T", "W", "T", "F", "S", "S"]
-};
-const AHEAD: Array<{ time: string; icon: GlyphIconName; values: [number, number, number] }> = [
-  { time: "15", icon: "sun", values: [30, 12, 16] },
-  { time: "16", icon: "cloud-sun", values: [29, 20, 18] },
-  { time: "17", icon: "cloud", values: [28, 35, 22] },
-  { time: "18", icon: "cloud-rain", values: [27, 55, 21] },
-  { time: "19", icon: "cloud-rain", values: [26, 70, 17] },
-  { time: "20", icon: "cloud", values: [25, 60, 14] }
-];
+
+const HERO = region(24, 42, 196, 88, { name: "hero" });
+
+/** `values` at `count` evenly spaced places along it. */
+function resample(values: readonly number[], count: number): number[] {
+  if (values.length === count) return [...values];
+  return Array.from({ length: count }, (_, i) => values[Math.round((i / (count - 1)) * (values.length - 1))]);
+}
+
+/** A series as a row of columns: an hour is one character, a day is three and a gap. */
+function chart(values: readonly number[], span: Span, [min, max]: [number, number]): string {
+  if (span === "day") return nativeSpark(values, { min, max });
+  return values.map((value) => nativeSpark([value, value, value], { min, max })).join(" ");
+}
 
 export function weatherScreen(): Screen {
-  const tab = new StateTransition<number>(0, 450, ease.move);
-  const span = new StateTransition<Span>("day", 650, ease.emphasized);
-  const readout = new Tween(0, 800, ease.outCubic);
+  // Half a second, and even-handed: the glasses get a frame of this every
+  // 60 ms, and an easing that did most of its moving at the start would have
+  // finished before they saw any of it.
+  const tab = new StateTransition<number>(0, 480, ease.inOutQuad);
+  const span = new StateTransition<Span>("day", 480, ease.inOutQuad);
 
   return {
     name: "Weather",
-
-    onEnter(app) { readout.set(0).to(NOW[tab.state], app.now, 800); },
+    layout: regions("weather", [HERO]),
+    // In order of importance: when several change at once, that is the order they are sent in.
+    text: [
+      textSlot("tabs", 24, 140, 528),
+      textSlot("chart", 24, 168, 528),
+      textSlot("now", 236, 44, 316, 3),
+      textSlot("axis", 24, 195, 528),
+      HEAD,
+      FOOT
+    ],
 
     onInput(event, app) {
       if (event.type === "scroll-down" || event.type === "scroll-up") {
-        const next = tab.state + (event.type === "scroll-down" ? 1 : -1);
-        if (next < 0 || next >= TABS.length) return true;
+        const next = Math.min(TABS.length - 1, Math.max(0, tab.state + (event.type === "scroll-down" ? 1 : -1)));
         tab.go(next, app.now);
-        readout.to(NOW[next], app.now, 500);
         return true;
       }
       if (event.type === "tap") {
@@ -78,59 +94,37 @@ export function weatherScreen(): Screen {
       return false;
     },
 
-    render({ g, now, age }) {
+    render({ g, now, age, say }) {
       const which = tab.at(now);
       const when = span.at(now);
 
-      chrome(g, "Weather", [
-        { gesture: "scroll-down", label: "NEXT" }, { gesture: "scroll-up", label: "PREVIOUS" },
-        { gesture: "tap", label: when.to === "day" ? "THIS WEEK" : "TODAY" }, { gesture: "double-tap", label: "BACK" }
-      ], { subtitle: "Milano" });
-      morphText(g, when.from === "day" ? "TODAY" : "THIS WEEK", when.to === "day" ? "TODAY" : "THIS WEEK", when.t, 554, 21, T.micro, G.secondary, "right", "middle");
+      chrome(say, "Weather · Lisbon", when.to === "day" ? "Today" : "This week",
+        "↓↑ Measure", when.to === "day" ? "Tap: week" : "Tap: today", "Double tap: back");
 
-      // ── Now ─────────────────────────────────────────────────────────────
-      iconDrawOn(g, "sun", stagger(0, age, { duration: 900, easing: ease.move }), 48, 86, 44, G.max);
-      const width = odometer(g, rect(74, 58, 120, 56), readout.valueAt(now), { style: { ...T.hero, size: 62 } });
-      morphText(g, UNITS[which.from], UNITS[which.to], which.t, 78 + width, 104, T.headline, G.secondary, "left", "bottom");
+      // The one picture. Its edges are on whole pixels, which is what makes it small on the link.
+      iconDrawOn(g, "sun", stagger(0, age, { duration: 380, easing: ease.move }), 52, 86, 48, 15);
+      matrixText(g, "29°", 96, 58, { cell: 8 });
 
-      g.text("Sunny", 26, 134, T.title, G.max, "left", "middle");
-      morphText(g, DETAIL[which.from], DETAIL[which.to], which.t, 26, 153, T.caption, G.tertiary, "left", "middle");
-      g.hline(26, 196, 172, G.hairline);
-      stat(g, rect(26, 184, 60, 30), "HIGH", "31°");
-      stat(g, rect(96, 184, 60, 30), "LOW", "22°");
-      stat(g, rect(26, 222, 60, 30), "SUNRISE", "06:12");
-      stat(g, rect(96, 222, 60, 30), "SUNSET", "20:41");
+      say("now", `Sunny\n${DETAIL[which.to]}\nHigh 31°   Low 22°`);
+      say("tabs", TABS.map((name, i) => `${i === which.to ? "●" : "○"} ${name}`).join("      "));
 
-      // ── The chart: one line that changes shape ──────────────────────────
-      segmentedControl(g, rect(222, 50, 332, 24), TABS, lerp(which.from, which.to, which.t));
-
-      const series = (index: number): number[] => lerpValues(DATA[when.from][index], DATA[when.to][index], when.t);
-      const scale = (index: number, end: 0 | 1): number => lerp(RANGE[when.from][index][end], RANGE[when.to][index][end], when.t);
-      lineChart(
-        g, rect(222, 86, 332, 110),
-        [{ values: lerpValues(series(which.from), series(which.to), which.t), smooth: true, fill: 3 }],
-        {
-          min: lerp(scale(which.from, 0), scale(which.to, 0), which.t),
-          max: lerp(scale(which.from, 1), scale(which.to, 1), which.t),
-          gridLines: 3, gutter: 28,
-          format: FORMAT[which.t < 0.5 ? which.from : which.to],
-          labels: LABELS[when.t < 0.5 ? when.from : when.to]
-        }
-      );
-
-      // ── The next few hours ──────────────────────────────────────────────
-      AHEAD.forEach((hour, i) => {
-        const cell = rect(250 + i * 51, 208, 50, 48);
-        appear(g, cell, stagger(i, age, { delay: 250, each: 60 }), (layer) => {
-          const cx = cell.x + cell.width / 2;
-          layer.text(hour.time, cx, cell.y + 5, T.micro, G.tertiary, "center", "middle");
-          icon(layer, hour.icon, cx, cell.y + 22, 17, G.strong);
-          morphText(
-            layer, FORMAT[which.from](hour.values[which.from]), FORMAT[which.to](hour.values[which.to]),
-            interval(which.t, i * 0.06, 0.7 + i * 0.06), cx, cell.y + 41, { ...T.numeral, size: 12 }, G.primary, "center", "middle"
-          );
-        });
-      });
+      // The chart: the series being left, bent towards the one being entered.
+      // The two spans have different numbers of columns, so the change of span
+      // happens on the nearer side of half way.
+      const shape = when.t < 0.5 ? when.from : when.to;
+      const columns = shape === "day" ? 24 : 7;
+      const series = (index: number): number[] => resample(lerpValues(DATA[when.from][index], DATA[when.to][index], when.t), columns);
+      // …and, as the screen opens, risen from the floor.
+      const rise = stagger(0, age, { delay: 150, duration: 450, easing: ease.inOutQuad });
+      const values = lerpValues(series(which.from), series(which.to), which.t);
+      const range: [number, number] = [
+        RANGE[which.from][0] + (RANGE[which.to][0] - RANGE[which.from][0]) * which.t,
+        RANGE[which.from][1] + (RANGE[which.to][1] - RANGE[which.from][1]) * which.t
+      ];
+      const peak = Math.round(Math.max(...DATA[when.to][which.to]));
+      const risen = values.map((value) => range[0] + (value - range[0]) * rise);
+      say("chart", `${chart(risen, shape, range)}  ${peak}${UNIT[which.to].trim() === "km/h" ? "" : UNIT[which.to]}`);
+      say("axis", AXIS[shape], 1);
     }
   };
 }

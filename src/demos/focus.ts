@@ -1,159 +1,131 @@
 import {
-  Spring, StateTransition, ease, formatDuration, gray as G, iconMorph, inset, interval, morph, morphText,
-  panel, pickerWheel, radius as R, requestFrame, ringChart, ripple, springs, successMark, type as T
+  NATIVE_BIG_LINES, NATIVE_BLANK, NATIVE_CELL, StateTransition, TILE_NONE, Tween, ease, nativeBar, nativeBig, nativeBigRoll,
+  nativeBigWidth, requestFrame, requestFrameAt, textSlot
 } from "../glyph/index.js";
-import type { GlyphIconName, GlyphRaster, MorphEnd, Rect, Screen } from "../glyph/index.js";
-import { chrome, rect } from "./kit.js";
+import type { Screen } from "../glyph/index.js";
+import { FOOT, HEAD, chrome } from "./kit.js";
 
 /**
- * Focus — a timer.
+ * Focus — a timer with no pictures in it.
  *
- * The thing on the left is three different components in turn: a picker wheel
- * while you choose, a ring while it runs, a tick when it is done. `morph`
- * carries one into the next — the wheel's box rounds itself off into the ring
- * rather than being replaced by it. The seconds roll (`morphText`), the button
- * changes its icon by bending one into the other (`iconMorph`), and the wheel
- * itself sits on a spring.
+ * The time is big, because a timer is something you glance at — and it is
+ * text all the same: `nativeBig` builds each digit out of block characters,
+ * three wide and five lines tall. So a new second is one text update, about
+ * 70 ms on the link, where a drawing of the same digits would hold the link
+ * for three times that; and a touch never has to wait behind a picture,
+ * because there is none.
  *
- * While the timer runs nothing here is "settling", so the screen asks for its
- * next frame itself with `requestFrame()` — and stops asking when it pauses.
+ * Being text, the digits can move. Scroll to another length and they roll to
+ * it like the wheels of a counter (`nativeBigRoll`). The bar under them drains
+ * an eighth of a character at a time (`nativeBar`).
+ *
+ * And they keep time. The screen says when the next second is
+ * (`requestFrameAt`), so the update that carries it is sent just early enough
+ * to land on the second, not after it.
+ *
+ * The time is three slots side by side, not one: the tens of minutes, the
+ * minutes with the colon, the seconds. When something changes the glasses
+ * redraw the whole of the slot it is in, and how long that takes goes with
+ * the slot's size. All four digits in one slot is a seventh of the screen to
+ * redraw every time; a wheel that turns by itself, in a slot of its own,
+ * turns a frame or two a second faster — and the second that ticks is the
+ * smallest thing that could be sent.
  */
 
-type Phase = "set" | "run" | "done";
-type Action = "start" | "pause" | "resume" | "again";
+type Phase = "set" | "run" | "paused" | "done";
 
-const PRESETS = [10, 30, 60, 300, 1500];
-const LABELS = PRESETS.map(formatDuration);
-const ICONS: Record<Action, GlyphIconName> = { start: "play", pause: "pause", resume: "play", again: "rotate-ccw" };
-const WORDS: Record<Action, string> = { start: "Start", pause: "Pause", resume: "Resume", again: "Again" };
-const TITLES = { set: "Set a timer", run: "Focusing", paused: "Paused", done: "Done" };
+const PRESETS = [10, 20, 30, 60, 300, 1500];
+const NAMES = ["10 seconds", "20 seconds", "30 seconds", "1 minute", "5 minutes", "25 minutes"];
 
-const WHEEL: Rect = rect(64, 62, 152, 180);
-const RING: Rect = rect(50, 62, 180, 180);
-const BIG = { ...T.numeralXl, size: 44 };
+const CELLS = 20;
+const BIG = nativeBigWidth("00:00");
+const LEFT = (576 - BIG) / 2;
+/** The three slots the time is said in, each with the cells of the big text that are its own. */
+const WHEELS: ReadonlyArray<{ name: string; from: number; to: number }> = [
+  { name: "seconds", from: 10, to: 17 },
+  { name: "minutes", from: 4, to: 10 },
+  { name: "tens", from: 0, to: 4 }
+];
+/** Those cells of a big text: every character of it is one cell. Blank cells at the end of a row are not worth sending. */
+const cells = (big: string, from: number, to: number): string =>
+  big.split("\n").map((row) => [...row].slice(from, to).join("").replace(new RegExp(`${NATIVE_BLANK}+$`), "")).join("\n");
+/** Always four digits, so that every time is the same shape and any one can roll into any other. */
+const clock = (seconds: number): string =>
+  `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 
 export function focusScreen(): Screen {
-  const phase = new StateTransition<Phase>("set", 620, ease.move);
-  const action = new StateTransition<Action>("start", 320, ease.move);
-  const title = new StateTransition<keyof typeof TITLES>("set", 360, ease.move);
-  const wheel = new Spring(2, springs.snappy);
-  let choice = 2;
-  let total = PRESETS[choice] * 1000;
+  let phase: Phase = "set";
   let startedAt = 0;
-  let pausedAt: number | null = null;
-  let finishedAt = 0;
+  let pausedAt = 0;
+  let shorter = false;
+  // At an even pace: a roll is six steps, and a wheel in a slot of its own gets every one of them.
+  const choice = new StateTransition<number>(1, 450, ease.linear);
+  const fill = new Tween(1, 300, ease.move);
 
-  const elapsed = (now: number): number => (pausedAt ?? now) - startedAt;
-
-  const show = (next: Action, name: keyof typeof TITLES, now: number): void => {
-    action.go(next, now);
-    title.go(name, now);
-  };
+  const total = (): number => PRESETS[choice.state] * 1000;
+  const elapsed = (now: number): number => (phase === "set" ? 0 : (phase === "paused" ? pausedAt : now) - startedAt);
 
   return {
     name: "Focus",
+    layout: TILE_NONE,
+    // In order of importance: when several change at once, that is the order they are sent in.
+    text: [
+      ...WHEELS.map((wheel) => textSlot(wheel.name, LEFT + wheel.from * NATIVE_CELL, 64, (wheel.to - wheel.from) * NATIVE_CELL, NATIVE_BIG_LINES)),
+      textSlot("state", 118, 36, 340, 1, { align: "center" }),
+      textSlot("bar", 88, 206, CELLS * 20),
+      HEAD,
+      FOOT
+    ],
 
     onInput(event, app) {
       const now = app.now;
       if (event.type === "scroll-down" || event.type === "scroll-up") {
-        if (phase.state !== "set") return true;
-        const next = choice + (event.type === "scroll-down" ? 1 : -1);
-        if (next < 0 || next >= PRESETS.length) { wheel.nudge(next < 0 ? -5 : 5, now); return true; }
-        choice = next;
-        wheel.to(choice, now);
+        if (phase !== "set") return true;
+        shorter = event.type === "scroll-up";
+        choice.go(Math.min(PRESETS.length - 1, Math.max(0, choice.state + (shorter ? -1 : 1))), now);
         return true;
       }
-      if (event.type !== "tap") return false;
-
-      if (phase.state === "set") {
-        total = PRESETS[choice] * 1000;
-        startedAt = now;
-        pausedAt = null;
-        phase.go("run", now);
-        show("pause", "run", now);
-      } else if (phase.state === "run") {
-        if (pausedAt === null) { pausedAt = now; show("resume", "paused", now); }
-        else { startedAt += now - pausedAt; pausedAt = null; show("pause", "run", now); }
-      } else {
-        phase.go("set", now);
-        show("start", "set", now);
+      if (event.type === "tap") {
+        if (phase === "set") { phase = "run"; startedAt = now; fill.set(1); }
+        else if (phase === "run") { phase = "paused"; pausedAt = now; }
+        else if (phase === "paused") { phase = "run"; startedAt += now - pausedAt; }
+        else { phase = "set"; fill.set(0).to(1, now); }
+        return true;
       }
-      return true;
+      return false;
     },
 
-    render({ g, now }) {
-      // The clock decides when the timer ends; this is where it is noticed.
-      if (phase.state === "run" && elapsed(now) >= total) {
-        finishedAt = now;
-        phase.go("done", now);
-        show("again", "done", now);
+    render({ now, say, app }) {
+      if (phase === "run" && elapsed(now) >= total()) { phase = "done"; app.invalidate(); }
+      const left = Math.max(0, total() - elapsed(now));
+      if (phase === "run") {
+        // The bar drains all the time, so it moves whenever the link has room.
+        // The digits change on the second, and say so: the update is sent
+        // just early enough to land on it.
+        requestFrame("ambient");
+        requestFrameAt(now + (left % 1000 || 1000));
       }
-      const running = phase.state === "run" && pausedAt === null;
-      if (running) requestFrame();
 
-      chrome(g, "Focus", [
-        ...(phase.state === "set" ? [{ gesture: "scroll-down" as const, label: "LONGER" }, { gesture: "scroll-up" as const, label: "SHORTER" }] : []),
-        { gesture: "tap", label: WORDS[action.state].toUpperCase() }, { gesture: "double-tap", label: "BACK" }
-      ], { accessory: phase.state === "set" ? "READY" : formatDuration(total / 1000) });
+      chrome(say, "Focus", NAMES[choice.state],
+        phase === "set" ? "↓↑ Length" : "", { set: "Tap: start", run: "Tap: pause", paused: "Tap: resume", done: "Tap: again" }[phase],
+        "Double tap: back");
+      say("state", { set: "Ready", run: "Focusing", paused: "Paused", done: `${NAMES[choice.state]} of focus` }[phase], phase === "run" || phase === "done" ? 4 : 2);
 
-      // ── Wheel, ring or tick: one object, three shapes ───────────────────
-      const left = Math.max(0, total - elapsed(now));
-      const second = Math.ceil(left / 1000);
-      const sinceTick = second * 1000 - left;
-      const ends: Record<Phase, MorphEnd> = {
-        set: {
-          rect: WHEEL, radius: R.lg,
-          draw(layer: GlyphRaster, r: Rect) {
-            panel(layer, r, { radius: R.lg });
-            pickerWheel(layer, inset(r, 8), LABELS, wheel.valueAt(now), { focused: true });
-          }
-        },
-        run: {
-          rect: RING, radius: RING.width / 2,
-          draw(layer: GlyphRaster, r: Rect) {
-            const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-            ringChart(layer, cx, cy, Math.max(0, Math.min(r.width, r.height) / 2 - 6), left / total, { width: 6 });
-            // Each second rolls into the next over its first quarter of a second
-            // — except the first, which has no second before it to roll out of.
-            const rolling = running && elapsed(now) - sinceTick > 500;
-            morphText(
-              layer, formatDuration(second + 1), formatDuration(second), rolling ? sinceTick / 260 : 1,
-              cx, cy, BIG, G.max, "center", "middle", { direction: -1, stagger: 0 }
-            );
-            layer.text(pausedAt === null ? "REMAINING" : "PAUSED", cx, cy + 34, T.micro, G.tertiary, "center", "middle");
-          }
-        },
-        done: {
-          rect: RING, radius: RING.width / 2,
-          draw(layer: GlyphRaster, r: Rect) {
-            successMark(layer, r.x + r.width / 2, r.y + r.height / 2, Math.min(r.width, r.height) - 44, (now - finishedAt) / 750);
-          }
-        }
-      };
-      const change = phase.at(now);
-      morph(g, change.t, ends[change.from], ends[change.to], { knockout: false });
-      if (phase.state === "done") ripple(g, RING.x + RING.width / 2, RING.y + RING.height / 2, 128, (now - finishedAt - 500) / 900, { rings: 3 });
+      let time: string;
+      if (phase === "done") {
+        // Sixteen cells where a time is seventeen: half a cell off centre, which nobody will see.
+        time = nativeBig("DONE");
+      } else if (phase === "set") {
+        // Longer rolls up, shorter rolls down.
+        const roll = choice.at(now);
+        time = nativeBigRoll(clock(PRESETS[roll.from]), clock(PRESETS[roll.to]), roll.t, { down: shorter });
+      } else {
+        // Whole seconds, rounded up, so the last thing it says before "DONE" is 00:01.
+        time = nativeBig(clock(Math.ceil(left / 1000)));
+      }
+      for (const wheel of WHEELS) say(wheel.name, cells(time, wheel.from, wheel.to), phase === "paused" ? 2 : 4);
 
-      // ── What it is doing, and the one thing a tap will do ───────────────
-      const words = title.at(now);
-      g.text("TIMER", 280, 76, T.label, G.tertiary, "left", "middle");
-      morphText(g, TITLES[words.from], TITLES[words.to], words.t, 280, 100, T.headline, G.max, "left", "middle");
-      const detail = phase.state === "set" ? "Scroll to choose how long"
-        : phase.state === "done" ? `${formatDuration(total / 1000)} of focus, finished`
-          : pausedAt === null ? `${formatDuration(total / 1000)} session` : "Tap to carry on";
-      g.text(detail, 280, 122, T.caption, G.tertiary, "left", "middle");
-
-      const button = rect(280, 150, 170, 40);
-      const does = action.at(now);
-      g.roundRect(button, R.md, { stroke: G.max, width: 1.5 });
-      iconMorph(g, ICONS[does.from], ICONS[does.to], does.t, button.x + 28, button.y + 20, 20, G.max);
-      morphText(g, WORDS[does.from], WORDS[does.to], does.t, button.x + 50, button.y + 20, T.title, G.max, "left", "middle");
-
-      g.hline(280, 554, 212, G.hairline);
-      g.text("TODAY", 280, 228, T.micro, G.tertiary, "left", "middle");
-      g.text("3 sessions · 1 h 15", 280, 244, T.caption, G.secondary, "left", "middle");
-      const tip = interval(now - finishedAt, 0, 400);
-      if (phase.state === "done" && tip > 0) g.text("+1", 554, 236, T.numeralLg, Math.round(15 * tip), "right", "middle");
+      say("bar", nativeBar(phase === "set" ? fill.valueAt(now) : phase === "done" ? 0 : left / total(), CELLS), phase === "paused" ? 1 : 4);
     }
   };
 }

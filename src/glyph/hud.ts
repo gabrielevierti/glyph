@@ -606,3 +606,90 @@ export function scaleBar(g: GlyphRaster, x: number, y: number, width: number, la
   g.vline(x + w - 1, y - 4, y + 1, gray);
   g.text(label, x + w / 2, y - 5, TICK, G.tertiary, "center", "bottom");
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Big figures
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Five columns by seven rows, a bit per column, most significant on the left.
+const MATRIX: Record<string, readonly number[]> = {
+  "0": [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+  "1": [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+  "2": [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111],
+  "3": [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+  "4": [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+  "5": [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+  "6": [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
+  "7": [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+  "8": [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+  "9": [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
+  "-": [0, 0, 0, 0b11111, 0, 0, 0],
+  "+": [0, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0],
+  "/": [0b00001, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b10000],
+  "%": [0b11001, 0b11001, 0b00010, 0b00100, 0b01000, 0b10011, 0b10011]
+};
+// Narrow ones: [columns, rows].
+const MATRIX_NARROW: Record<string, readonly [number, readonly number[]]> = {
+  ":": [1, [0, 0, 1, 0, 1, 0, 0]],
+  ".": [1, [0, 0, 0, 0, 0, 0, 1]],
+  "°": [3, [0b111, 0b101, 0b111, 0, 0, 0, 0]],
+  " ": [2, [0, 0, 0, 0, 0, 0, 0]]
+};
+
+export interface MatrixTextOptions {
+  /** The size of one dot's cell, in pixels. A figure is five cells wide and seven tall. Default 6. */
+  cell?: number;
+  /** The size of the dot inside its cell. Default: the whole cell, so dots join into strokes. */
+  dot?: number;
+  gray?: Gray;
+  align?: "left" | "center" | "right";
+}
+
+function matrixGlyph(ch: string): { columns: number; rows: readonly number[] } {
+  const narrow = MATRIX_NARROW[ch];
+  if (narrow) return { columns: narrow[0], rows: narrow[1] };
+  return { columns: 5, rows: MATRIX[ch] ?? MATRIX_NARROW[" "][1] };
+}
+
+/** How wide `matrixText` will draw `text`, in pixels. Its height is seven cells. */
+export function matrixWidth(text: string, cell = 6): number {
+  let cells = 0;
+  for (const ch of text) cells += matrixGlyph(ch).columns + 1;
+  return Math.max(0, cells - 1) * cell;
+}
+
+/**
+ * Big figures out of square dots: a clock, a temperature, a count.
+ *
+ * This is what to draw a large number with when it has to cross the link.
+ * Every edge is on a whole pixel, so the figure is flat runs of one level and
+ * compresses to a few dozen bytes a digit — a third of what the same number
+ * costs set in a smooth typeface, where every edge is a ramp of grays. `x`,
+ * `y` is the top-left corner (or top-centre, or top-right, with `align`).
+ * Digits and `: . - + / % °` are drawn; anything else is a gap.
+ */
+export function matrixText(g: GlyphRaster, text: string, x: number, y: number, opts: MatrixTextOptions = {}): void {
+  const cell = Math.max(1, Math.round(finite(opts.cell ?? 6, 6)));
+  const dot = Math.max(1, Math.min(cell, Math.round(finite(opts.dot ?? cell, cell))));
+  const level = opts.gray ?? G.max;
+  const width = matrixWidth(text, cell);
+  let px = Math.round(opts.align === "center" ? x - width / 2 : opts.align === "right" ? x - width : x);
+  const py = Math.round(y);
+  for (const ch of text) {
+    const { columns, rows } = matrixGlyph(ch);
+    for (let row = 0; row < rows.length; row++) {
+      // Runs of lit dots are drawn as one rectangle when the dots fill their cells.
+      let run = -1;
+      for (let col = 0; col <= columns; col++) {
+        const lit = col < columns && ((rows[row] >> (columns - 1 - col)) & 1) === 1;
+        if (lit && dot < cell) g.rect({ x: px + col * cell, y: py + row * cell, width: dot, height: dot }, { fill: level });
+        else if (lit && run < 0) run = col;
+        else if (!lit && run >= 0) {
+          g.rect({ x: px + run * cell, y: py + row * cell, width: (col - run) * cell, height: cell }, { fill: level });
+          run = -1;
+        }
+      }
+    }
+    px += (columns + 1) * cell;
+  }
+}

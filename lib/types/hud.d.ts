@@ -151,3 +151,24 @@ export interface BarGaugeOptions {
 export declare function barGauge(g: GlyphRaster, r: Rect, value: number, opts?: BarGaugeOptions): void;
 /** Map scale: a measured line with its distance written above it. */
 export declare function scaleBar(g: GlyphRaster, x: number, y: number, width: number, label: string, gray?: Gray): void;
+export interface MatrixTextOptions {
+    /** The size of one dot's cell, in pixels. A figure is five cells wide and seven tall. Default 6. */
+    cell?: number;
+    /** The size of the dot inside its cell. Default: the whole cell, so dots join into strokes. */
+    dot?: number;
+    gray?: Gray;
+    align?: "left" | "center" | "right";
+}
+/** How wide `matrixText` will draw `text`, in pixels. Its height is seven cells. */
+export declare function matrixWidth(text: string, cell?: number): number;
+/**
+ * Big figures out of square dots: a clock, a temperature, a count.
+ *
+ * This is what to draw a large number with when it has to cross the link.
+ * Every edge is on a whole pixel, so the figure is flat runs of one level and
+ * compresses to a few dozen bytes a digit — a third of what the same number
+ * costs set in a smooth typeface, where every edge is a ramp of grays. `x`,
+ * `y` is the top-left corner (or top-centre, or top-right, with `align`).
+ * Digits and `: . - + / % °` are drawn; anything else is a gap.
+ */
+export declare function matrixText(g: GlyphRaster, text: string, x: number, y: number, opts?: MatrixTextOptions): void;

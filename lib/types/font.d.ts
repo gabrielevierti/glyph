@@ -77,6 +77,8 @@ export declare class GlyphFont {
 export declare class GlyphFontSet {
     private faces;
     constructor(atlas: GlyphFontAtlas);
+    /** Add the faces of another atlas to this set. A face already present is replaced. */
+    add(atlas: GlyphFontAtlas): this;
     /** The face for a style, or null if this set was not built for that style. */
     find(style: TextStyle): GlyphFont | null;
     has(style: TextStyle): boolean;
@@ -84,8 +86,14 @@ export declare class GlyphFontSet {
     keys(): string[];
     dispose(): void;
 }
-/** Fetch and decode an atlas produced by `npm run font`. */
-export declare function loadFontSet(url: string): Promise<GlyphFontSet>;
+/**
+ * Fetch and decode one or more atlases into a single set. The first must
+ * load; any after it are extras — the stand-in for the glasses' own font, say
+ * — and one that is missing is simply left out.
+ *
+ *   const fonts = await loadFontSet("/fonts/inter.json", "/fonts/g2-native.json");
+ */
+export declare function loadFontSet(url: string, ...more: string[]): Promise<GlyphFontSet>;
 /**
  * The line box a string occupies, given a face. Kept here rather than on the
  * raster so layout code can size text without owning a canvas.

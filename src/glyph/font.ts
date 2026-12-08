@@ -145,9 +145,17 @@ export class GlyphFontSet {
   private faces = new Map<string, GlyphFont>();
 
   constructor(atlas: GlyphFontAtlas) {
+    this.add(atlas);
+  }
+
+  /** Add the faces of another atlas to this set. A face already present is replaced. */
+  add(atlas: GlyphFontAtlas): this {
     for (const face of atlas.faces) {
-      this.faces.set(faceKey(face.family, face.weight, face.size, face.italic ?? false), new GlyphFont(face));
+      const key = faceKey(face.family, face.weight, face.size, face.italic ?? false);
+      this.faces.get(key)?.dispose();
+      this.faces.set(key, new GlyphFont(face));
     }
+    return this;
   }
 
   /** The face for a style, or null if this set was not built for that style. */
@@ -168,13 +176,27 @@ export class GlyphFontSet {
   }
 }
 
-/** Fetch and decode an atlas produced by `npm run font`. */
-export async function loadFontSet(url: string): Promise<GlyphFontSet> {
+async function fetchAtlas(url: string): Promise<GlyphFontAtlas> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Glyph: could not load font atlas ${url} (${response.status}).`);
   const atlas = (await response.json()) as GlyphFontAtlas;
   if (atlas.version !== 1) throw new Error(`Glyph: unsupported font atlas version ${atlas.version}.`);
-  return new GlyphFontSet(atlas);
+  return atlas;
+}
+
+/**
+ * Fetch and decode one or more atlases into a single set. The first must
+ * load; any after it are extras — the stand-in for the glasses' own font, say
+ * — and one that is missing is simply left out.
+ *
+ *   const fonts = await loadFontSet("/fonts/inter.json", "/fonts/g2-native.json");
+ */
+export async function loadFontSet(url: string, ...more: string[]): Promise<GlyphFontSet> {
+  const set = new GlyphFontSet(await fetchAtlas(url));
+  for (const extra of more) {
+    try { set.add(await fetchAtlas(extra)); } catch { /* optional */ }
+  }
+  return set;
 }
 
 /**

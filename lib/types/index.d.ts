@@ -14,13 +14,16 @@
  *   content/inputs       that sit on top, things that fill a screen, controls
  *   motion               things that move: morphs, entrances, transitions
  *   frame                framebuffer, tiling, Gray4 packing
- *   autolayout           choosing a tiling from measured change
+ *   link                 what an update costs, and learning what it costs here
+ *   simulate             glasses that are not there: the bridge, with the link's delays
+ *   autolayout           measuring what a layout costs a screen
  *   runtime              transport to the G2
  *   app                  screens, input, paint loop
  *
- * `runtime` is deliberately absent from this barrel: it is the only module that
- * imports the Even SDK, and keeping it out is what lets everything above be
- * rendered and tested with no hardware and no bridge. Import it by path.
+ * `runtime` is the only module that talks to the Even SDK, and it looks the
+ * bridge up when it is started rather than when it is loaded — so everything
+ * here, the runtime included, can be rendered, rehearsed and tested with no
+ * hardware and no SDK installed.
  */
 export * from "./types.js";
 export * from "./gray.js";
@@ -37,11 +40,17 @@ export * from "./icons.js";
 export * from "./charts.js";
 export * from "./components.js";
 export * from "./frame.js";
+export * from "./link.js";
+export * from "./simulate.js";
 export * from "./autolayout.js";
 export * from "./app.js";
+export * from "./runtime.js";
+export * from "./rehearse.js";
+export * from "./launch.js";
 export * from "./extended.js";
 export * from "./hud.js";
 export * from "./overlays.js";
 export * from "./content.js";
 export * from "./inputs.js";
 export * from "./motion.js";
+export * from "./native.js";

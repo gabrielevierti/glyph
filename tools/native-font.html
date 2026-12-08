@@ -1,0 +1,222 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head>
+<body>
+<script type="module">
+import { NATIVE_CHARSET, NATIVE_STYLE, NATIVE_TEXT, familyOf, nativeAdvance } from "/src/glyph/index.ts";
+
+/**
+ * Builds the stand-in for the glasses' own font.
+ *
+ * The G2 draws text containers in a font of its own that this project does not
+ * have and could not ship if it did. What the preview needs is something that
+ * takes up the same room — so that a label wraps where the glasses will wrap
+ * it — and looks near enough: a thin, single-weight sans, one bit deep.
+ *
+ * So every character is drawn in Inter ExtraLight (which is open: SIL OFL) at
+ * the size whose capitals are sixteen pixels tall, thresholded to one bit, and
+ * set on the advance width that was measured for that character in the
+ * official Even Hub simulator. Same metrics, similar letters, not the font.
+ */
+
+const SOURCE = { family: "Inter", weight: 200, size: 22 };
+const font = `${SOURCE.weight} ${SOURCE.size}px "${SOURCE.family}", "Inter Display", "DejaVu Sans", sans-serif`;
+await document.fonts.ready;
+try { await document.fonts.load(font, "Hg"); } catch { /* resolved below */ }
+
+const probe = document.createElement("span");
+probe.style.font = font;
+probe.textContent = "Hg";
+document.body.append(probe);
+const resolved = getComputedStyle(probe).fontFamily.split(",")[0].trim().replace(/^["']|["']$/g, "");
+probe.remove();
+const present = document.fonts.check(`${SOURCE.weight} ${SOURCE.size}px "${SOURCE.family}"`);
+
+const pad = 4;
+const box = SOURCE.size * 3;
+const cell = document.createElement("canvas");
+cell.width = box; cell.height = box;
+const ctx = cell.getContext("2d", { willReadFrequently: true });
+const originX = pad + SOURCE.size / 2;
+const originY = pad + SOURCE.size * 1.5;
+
+/** Draw one character and find where its ink is. `squeeze` narrows it about the pen position. */
+function draw(ch, squeeze = 1) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, box, box);
+  ctx.setTransform(squeeze, 0, 0, 1, originX * (1 - squeeze), 0);
+  ctx.font = font;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#fff";
+  ctx.fillText(ch, originX, originY);
+  const own = ctx.measureText(ch).width * squeeze;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const data = ctx.getImageData(0, 0, box, box).data;
+  let minX = box, minY = box, maxX = -1, maxY = -1;
+  for (let y = 0; y < box; y++) {
+    for (let x = 0; x < box; x++) {
+      if (data[(y * box + x) * 4 + 3] >= 80) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  return { data, own, minX, minY, maxX, maxY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+/**
+ * The block and box characters are not letters: they are rectangles and
+ * hairlines at fixed places in a 20 px cell, and bars and frames built out of
+ * them only join up if those places are right. So they are not taken from a
+ * font here but drawn from where the simulator was seen to put them: the block
+ * runs from 4.67 to 24.2 px down the line, an eighth of it is 2.44 px, and the
+ * hairlines cross at (10, 14.5).
+ */
+const CELL = 20, TOP = 4.67, BOTTOM = 24.2, EIGHTH = (BOTTOM - TOP) / 8, MID_X = 10, MID_Y = 14.5, HAIR = 0.47;
+const lineTop = originY - NATIVE_TEXT.baseline;
+function shape(paint) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, box, box);
+  ctx.setTransform(1, 0, 0, 1, originX, lineTop);
+  ctx.fillStyle = "#fff"; ctx.strokeStyle = "#fff"; ctx.lineWidth = HAIR; ctx.lineCap = "butt";
+  ctx.save();
+  paint(ctx);
+  ctx.restore();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const data = ctx.getImageData(0, 0, box, box).data;
+  let minX = box, minY = box, maxX = -1, maxY = -1;
+  for (let y = 0; y < box; y++) for (let x = 0; x < box; x++) {
+    if (data[(y * box + x) * 4 + 3] >= 9) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+  }
+  return { data, own: CELL, minX, minY, maxX, maxY, w: maxX - minX + 1, h: maxY - minY + 1, gray: true };
+}
+const seg = (c, x0, y0, x1, y1, width = HAIR) => { c.lineWidth = width; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); };
+const arc = (c, cx, cy, from, to) => { c.lineWidth = HAIR; c.beginPath(); c.arc(cx, cy, 10, from, to); c.stroke(); };
+const up = (c) => seg(c, MID_X, TOP, MID_X, MID_Y), down = (c) => seg(c, MID_X, MID_Y, MID_X, BOTTOM);
+const left = (c) => seg(c, 0, MID_Y, MID_X, MID_Y), right = (c) => seg(c, MID_X, MID_Y, CELL, MID_Y);
+const PROCEDURAL = {
+  "─": (c) => { left(c); right(c); },
+  "━": (c) => c.fillRect(0, 13.53, CELL, 1.8),
+  "═": (c) => { seg(c, 0, 13.5, CELL, 13.5); seg(c, 0, 15.45, CELL, 15.45, 0.4); },
+  "│": (c) => { up(c); down(c); },
+  "┌": (c) => { right(c); down(c); }, "┐": (c) => { left(c); down(c); },
+  "└": (c) => { right(c); up(c); }, "┘": (c) => { left(c); up(c); },
+  "├": (c) => { up(c); down(c); right(c); }, "┤": (c) => { up(c); down(c); left(c); },
+  "┬": (c) => { left(c); right(c); down(c); }, "┴": (c) => { left(c); right(c); up(c); },
+  "┼": (c) => { left(c); right(c); up(c); down(c); },
+  "╭": (c) => arc(c, CELL, MID_Y + 10, Math.PI, 1.5 * Math.PI),
+  "╮": (c) => arc(c, 0, MID_Y + 10, 1.5 * Math.PI, 2 * Math.PI),
+  "╯": (c) => arc(c, 0, MID_Y - 10, 0, 0.5 * Math.PI),
+  "╰": (c) => arc(c, CELL, MID_Y - 10, 0.5 * Math.PI, Math.PI),
+  "▒": (c) => {
+    c.beginPath(); c.rect(0, TOP, CELL, BOTTOM - TOP); c.clip();
+    for (let k = -30; k < 30; k += 5) seg(c, k, TOP, k + (BOTTOM - TOP), BOTTOM, 0.75);
+  }
+};
+// Outlined shapes. The ones a fallback font offers are wider than the cell.
+const poly = (c, points, width = 0.9) => { c.lineWidth = width; c.lineJoin = "miter"; c.beginPath(); points.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.stroke(); };
+const ring = (c) => { c.lineWidth = 1; c.beginPath(); c.arc(10, 14.2, 8.8, 0, 2 * Math.PI); c.stroke(); };
+Object.assign(PROCEDURAL, {
+  "△": (c) => poly(c, [[10, 6.6], [19.3, 21.4], [0.7, 21.4]]),
+  "▽": (c) => poly(c, [[0.7, 7.6], [19.3, 7.6], [10, 22.4]]),
+  "▷": (c) => poly(c, [[2.6, 5.6], [18, 14.2], [2.6, 22.8]]),
+  "◁": (c) => poly(c, [[17.4, 5.6], [2, 14.2], [17.4, 22.8]]),
+  "◯": ring,
+  "◐": (c) => { ring(c); c.beginPath(); c.arc(10, 14.2, 8.8, 0.5 * Math.PI, 1.5 * Math.PI); c.fill(); },
+  "◑": (c) => { ring(c); c.beginPath(); c.arc(10, 14.2, 8.8, 1.5 * Math.PI, 0.5 * Math.PI); c.fill(); }
+});
+Object.assign(PROCEDURAL, {
+  "▔": (c) => c.fillRect(0, TOP, CELL, EIGHTH),
+  "▕": (c) => c.fillRect(CELL - EIGHTH, TOP, EIGHTH, BOTTOM - TOP),
+  "◢": (c) => { c.beginPath(); c.moveTo(CELL, TOP); c.lineTo(CELL, BOTTOM); c.lineTo(0, BOTTOM); c.fill(); },
+  "◣": (c) => { c.beginPath(); c.moveTo(0, TOP); c.lineTo(CELL, BOTTOM); c.lineTo(0, BOTTOM); c.fill(); },
+  "◤": (c) => { c.beginPath(); c.moveTo(0, TOP); c.lineTo(CELL, TOP); c.lineTo(0, BOTTOM); c.fill(); },
+  "◥": (c) => { c.beginPath(); c.moveTo(0, TOP); c.lineTo(CELL, TOP); c.lineTo(CELL, BOTTOM); c.fill(); }
+});
+[..."▁▂▃▄▅▆▇█"].forEach((ch, i) => { PROCEDURAL[ch] = (c) => c.fillRect(0, BOTTOM - (i + 1) * EIGHTH, CELL, (i + 1) * EIGHTH); });
+[..."▏▎▍▌▋▊▉"].forEach((ch, i) => { PROCEDURAL[ch] = (c) => c.fillRect(0, TOP, (i + 1) * EIGHTH, BOTTOM - TOP); });
+
+// The stand-in covers what an interface is built from: the letters of the
+// Latin, Greek and Cyrillic alphabets, punctuation, arrows, lines, blocks and
+// shapes. Kana, circled numbers and full-width forms are left to the host's
+// own fonts, which keeps the atlas a fifth the size.
+const inAtlas = (ch) => { const c = ch.codePointAt(0); return c < 0x2460 || (c >= 0x2500 && c < 0x2800); };
+
+const glyphs = [];
+for (const ch of NATIVE_CHARSET) {
+  if (!inAtlas(ch)) continue;
+  const advance = nativeAdvance(ch);
+  if (PROCEDURAL[ch]) {
+    const { data, minX, minY, w, h } = shape(PROCEDURAL[ch]);
+    const coverage = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) coverage[y * w + x] = Math.round(data[((minY + y) * box + (minX + x)) * 4 + 3] / 17);
+    glyphs.push({ ch, w, h, coverage, left: Math.round(minX - originX), top: Math.round(originY) - minY, advance });
+    continue;
+  }
+  let shot = draw(ch);
+  if (shot.maxX < 0) { glyphs.push({ ch, w: 0, h: 0, left: 0, top: 0, advance, coverage: null }); continue; }
+  // The firmware's letters are a little narrower than Inter's. One that would
+  // touch its neighbour is drawn narrower, so that words stay legible.
+  if (shot.w > advance - 1 && advance > 3) shot = draw(ch, Math.max(0.45, (advance - 1.5) / shot.w));
+  const { data, own, minX, minY, w, h } = shot;
+  const coverage = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) coverage[y * w + x] = data[((minY + y) * box + (minX + x)) * 4 + 3] >= 80 ? 15 : 0;
+  }
+  // Keep the drawing centred in the advance it has been given rather than the
+  // one it was designed for, and never let it start left of the pen.
+  const left = Math.max(0, Math.round((minX - originX) + (advance - own) / 2));
+  glyphs.push({ ch, w, h, coverage, left: Math.min(left, Math.max(0, advance - w)), top: Math.round(originY) - minY, advance });
+}
+
+const maxWidth = 512;
+let shelfX = 0, shelfY = 0, shelfH = 0, atlasWidth = 0;
+for (const glyph of glyphs) {
+  if (glyph.w === 0) { glyph.x = 0; glyph.y = 0; continue; }
+  if (shelfX + glyph.w > maxWidth) { shelfX = 0; shelfY += shelfH; shelfH = 0; }
+  glyph.x = shelfX; glyph.y = shelfY;
+  shelfX += glyph.w;
+  shelfH = Math.max(shelfH, glyph.h);
+  atlasWidth = Math.max(atlasWidth, shelfX);
+}
+const width = Math.max(2, atlasWidth + (atlasWidth % 2));
+const height = Math.max(1, shelfY + shelfH);
+const bitmap = new Uint8Array(width * height);
+for (const glyph of glyphs) {
+  if (!glyph.coverage) continue;
+  for (let y = 0; y < glyph.h; y++) {
+    for (let x = 0; x < glyph.w; x++) bitmap[(glyph.y + y) * width + (glyph.x + x)] = glyph.coverage[y * glyph.w + x];
+  }
+}
+const packed = new Uint8Array((width * height) >> 1);
+for (let i = 0, p = 0; i < bitmap.length; i += 2) packed[p++] = ((bitmap[i] & 15) << 4) | (bitmap[i + 1] & 15);
+let binary = "";
+for (const byte of packed) binary += String.fromCharCode(byte);
+
+const table = {};
+for (const glyph of glyphs) table[glyph.ch] = [glyph.x, glyph.y, glyph.w, glyph.h, glyph.left, glyph.top, glyph.advance];
+
+window.__atlas = {
+  version: 1,
+  generator: `glyph build-native-font ${new Date().toISOString().slice(0, 10)} — Inter ExtraLight (SIL OFL 1.1) on advances measured in the Even Hub simulator`,
+  faces: [{
+    family: familyOf(NATIVE_STYLE),
+    weight: Number(NATIVE_STYLE.weight),
+    size: NATIVE_STYLE.size,
+    italic: false,
+    ascent: NATIVE_TEXT.baseline,
+    lineHeight: NATIVE_TEXT.lineHeight,
+    capHeight: NATIVE_TEXT.capHeight,
+    width, height,
+    data: btoa(binary),
+    glyphs: table,
+    fallbackAdvance: 4
+  }]
+};
+window.__info = { resolved, present, glyphs: glyphs.length, empty: glyphs.filter((g) => g.w === 0 && g.ch !== " ").map((g) => g.ch).join(""), width, height };
+window.__done = true;
+</script>
+</body>
+</html>

@@ -24,7 +24,7 @@ import { screens } from "/src/apps/index.ts";
  */
 
 let fontSet = null;
-try { fontSet = await loadFontSet("/fonts/inter.json"); } catch { /* canvas text */ }
+try { fontSet = await loadFontSet("/fonts/inter.json", "/fonts/g2-native.json"); } catch { /* canvas text */ }
 
 const STAGE = { width: 640, height: 360 };            // logical; the film is this at 2×
 const VIEW = { x: 32, y: 30 };                        // where the framebuffer sits on the stage

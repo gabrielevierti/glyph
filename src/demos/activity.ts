@@ -1,110 +1,97 @@
 import {
-  Spring, StateTransition, Tween, activityRings, ease, gray as G, icon, lerp, morphText, odometer,
-  stagger, type as T
+  Spring, Tween, ease, nativeBar, nativeColumns, nativeSpark, nativeTab, region, regions, springs, textSlot
 } from "../glyph/index.js";
-import type { GlyphIconName, Screen } from "../glyph/index.js";
-import { chrome, rect } from "./kit.js";
+import type { Screen } from "../glyph/index.js";
+import { FOOT, HEAD, chrome } from "./kit.js";
 
 /**
- * Activity — a week of movement, a day at a time.
+ * Activity — a day, and the week it is in.
  *
- * Every figure here is a motion value with the day's number as its target, so
- * changing day is one line: tell each of them where to go. The rings are on
- * springs of slightly different speeds and overshoot a little as they land;
- * the counts are tweens read through an `odometer`; the bars grow in one after
- * another from the screen's age, and the marker under them slides.
+ * The ring is drawn, on a spring; the three bars beside it and the week
+ * under them are text. Changing day sends every figure towards its new value
+ * at once: the bars are one text container, so all three move in a single
+ * 80 ms update, five or six times over — on the glasses they are seen to
+ * slide. The ring gets one or two poses in the same time. That is the
+ * difference between the two ways of putting something on the display, on
+ * one screen.
  */
 
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const MOVE = [420, 510, 380, 640, 300, 720, 560];
-const EXERCISE = [22, 35, 18, 48, 12, 61, 40];
-const STAND = [9, 11, 8, 12, 7, 12, 10];
-const STEPS = [6200, 8400, 5100, 10900, 4300, 12600, 8420];
-const GOALS = { move: 600, exercise: 30, stand: 12, steps: 10000 };
+interface Day { name: string; move: number; steps: number; stand: number; }
 
-const ROWS: Array<{ label: string; icon: GlyphIconName; unit: string; data: number[]; goal: number }> = [
-  { label: "MOVE", icon: "flame", unit: "kcal", data: MOVE, goal: GOALS.move },
-  { label: "EXERCISE", icon: "run", unit: "min", data: EXERCISE, goal: GOALS.exercise },
-  { label: "STAND", icon: "footprints", unit: "h", data: STAND, goal: GOALS.stand }
+const GOALS = { move: 600, steps: 10000, stand: 12 };
+const DAYS: Day[] = [
+  { name: "Monday", move: 410, steps: 6100, stand: 9 },
+  { name: "Tuesday", move: 655, steps: 11240, stand: 12 },
+  { name: "Wednesday", move: 300, steps: 4380, stand: 7 },
+  { name: "Thursday", move: 520, steps: 8420, stand: 10 }
 ];
+const WEEK = [410, 655, 300, 520, 0, 0, 0];
+
+const RING = region(24, 48, 112, 112, { name: "ring", live: true });
+const CELLS = 10;
+
+const thousands = (value: number): string => Math.round(value).toLocaleString("en-US").replace(/,/g, " ");
 
 export function activityScreen(): Screen {
-  const day = new StateTransition<number>(6, 420, ease.move);
-  const rings = [new Spring(0, { response: 420, damping: 0.62 }), new Spring(0, { response: 500, damping: 0.62 }), new Spring(0, { response: 580, damping: 0.62 })];
-  const counts = ROWS.map(() => new Tween(0, 700, ease.outCubic));
-  const steps = new Tween(0, 800, ease.outCubic);
+  let day = DAYS.length - 1;
+  const ring = new Spring(0, springs.gentle);
+  // Even-handed easing, half a second: see the note in weather.ts.
+  const move = new Tween(0, 520, ease.inOutQuad);
+  const steps = new Tween(0, 520, ease.inOutQuad);
+  const stand = new Tween(0, 520, ease.inOutQuad);
 
   const show = (index: number, now: number): void => {
-    ROWS.forEach((row, i) => {
-      rings[i].to(Math.min(1, row.data[index] / row.goal), now);
-      counts[i].to(row.data[index], now, 600);
-    });
-    steps.to(STEPS[index], now, 700);
+    day = index;
+    const d = DAYS[index];
+    ring.to(d.move / GOALS.move, now);
+    move.to(d.move, now); steps.to(d.steps, now); stand.to(d.stand, now);
   };
 
   return {
     name: "Activity",
+    layout: regions("activity", [RING]),
+    // In order of importance: when several change at once, that is the order they are sent in.
+    text: [
+      HEAD,
+      textSlot("days", 152, 177, 400),
+      textSlot("stats", 152, 50, 400, 3),
+      textSlot("week", 152, 150, 400),
+      textSlot("percent", 52, 91, 56, 1, { align: "center" }),
+      FOOT
+    ],
 
-    onEnter(app) {
-      // Start from empty every time, so opening the screen is the rings filling.
-      rings.forEach((ring) => ring.set(0));
-      counts.forEach((count) => count.set(0));
-      steps.set(0);
-      show(day.state, app.now);
-    },
+    onEnter(app) { ring.set(0); move.set(0); steps.set(0); stand.set(0); show(DAYS.length - 1, app.now); },
 
     onInput(event, app) {
-      if (event.type === "scroll-down" || event.type === "scroll-up" || event.type === "tap") {
-        const next = event.type === "tap" ? DAYS.length - 1 : day.state + (event.type === "scroll-down" ? 1 : -1);
-        if (next < 0 || next >= DAYS.length) return true;
-        day.go(next, app.now);
-        show(next, app.now);
+      if (event.type === "scroll-up" || event.type === "scroll-down") {
+        show(Math.min(DAYS.length - 1, Math.max(0, day + (event.type === "scroll-down" ? 1 : -1))), app.now);
         return true;
       }
+      if (event.type === "tap") { show(DAYS.length - 1, app.now); return true; }
       return false;
     },
 
-    render({ g, now, age }) {
-      const when = day.at(now);
-      chrome(g, "Activity", [
-        { gesture: "scroll-up", label: "EARLIER" }, { gesture: "scroll-down", label: "LATER" },
-        { gesture: "tap", label: "TODAY" }, { gesture: "double-tap", label: "BACK" }
-      ], { accessory: "THIS WEEK" });
+    render({ g, now, say }) {
+      const today = day === DAYS.length - 1;
+      chrome(say, "Activity", today ? "Today" : DAYS[day].name, "↑ Earlier", "↓ Later", today ? "" : "Tap: today", "Double tap: back");
 
-      // ── Rings ───────────────────────────────────────────────────────────
-      activityRings(g, 108, 152, 78, rings.map((ring) => ring.valueAt(now)), { width: 9, gap: 5 });
+      // The ring: the share of the goal. No track under it — a second ring is a second set of soft edges to send.
+      const cx = RING.x + RING.width / 2, cy = RING.y + RING.height / 2;
+      const share = Math.max(0, ring.valueAt(now));
+      g.arc(cx, cy, 46, -Math.PI / 2, -Math.PI / 2 + Math.min(1, share) * Math.PI * 2, { stroke: 15, width: 8, cap: "butt" });
+      say("percent", `${Math.round((move.valueAt(now) / GOALS.move) * 100)}%`);
 
-      // ── The day's three figures ─────────────────────────────────────────
-      ROWS.forEach((row, i) => {
-        const y = 62 + i * 62;
-        icon(g, row.icon, 222, y + 22, 18, G.strong);
-        g.text(row.label, 240, y + 6, T.micro, G.tertiary, "left", "middle");
-        const used = odometer(g, rect(240, y + 14, 90, 28), counts[i].valueAt(now), { style: T.numeralLg });
-        g.text(`/ ${row.goal} ${row.unit}`, 246 + used, y + 32, T.caption, G.tertiary, "left", "middle");
-      });
+      const row = (label: string, value: number, goal: number, figure: string): string =>
+        `${nativeTab(label, 64)}${nativeBar(value / goal, CELLS)}  ${figure}`;
+      say("stats", [
+        row("Move", move.valueAt(now), GOALS.move, `${Math.round(move.valueAt(now))} kcal`),
+        row("Steps", steps.valueAt(now), GOALS.steps, thousands(steps.valueAt(now))),
+        row("Stand", stand.valueAt(now), GOALS.stand, `${Math.round(stand.valueAt(now))} h`)
+      ].join("\n"));
 
-      // ── The week ────────────────────────────────────────────────────────
-      morphText(g, DAYS[when.from], DAYS[when.to], when.t, 372, 62, T.title, G.max, "left", "middle");
-      const width = odometer(g, rect(372, 76, 110, 24), steps.valueAt(now), { style: T.numeral });
-      g.text("steps", 378 + width, 89, T.caption, G.tertiary, "left", "middle");
-
-      const chart = rect(372, 112, 182, 118);
-      const top = 13000;
-      const goalY = chart.y + chart.height * (1 - GOALS.steps / top);
-      g.line(chart.x, goalY, chart.x + chart.width, goalY, { stroke: G.border, width: 1, dash: [2, 4], cap: "butt" });
-      g.text("GOAL", chart.x + chart.width, goalY - 6, { ...T.micro, size: 8 }, G.tertiary, "right", "middle");
-      const slot = chart.width / DAYS.length;
-      const marker = lerp(when.from, when.to, when.t);
-      STEPS.forEach((count, i) => {
-        const grown = stagger(i, age, { delay: 200, each: 55, duration: 420, easing: ease.outBack });
-        const height = Math.max(2, chart.height * (count / top) * grown);
-        const bar = { x: chart.x + i * slot + 4, y: chart.y + chart.height - height, width: slot - 8, height };
-        const chosen = Math.max(0, 1 - Math.abs(marker - i));
-        if (chosen > 0.5) g.roundRect(bar, 3, { fill: G.max });
-        else g.roundRect(bar, 3, { stroke: count >= GOALS.steps ? G.strong : G.disabled, width: 1 });
-        g.text(DAYS[i][0], bar.x + bar.width / 2, chart.y + chart.height + 10, T.micro, Math.round(7 + 8 * chosen), "center", "middle");
-      });
-      g.roundRect({ x: chart.x + marker * slot + 4, y: chart.y + chart.height + 18, width: slot - 8, height: 2 }, 1, { fill: G.max });
+      // The week: two characters a day, the chosen day marked under it.
+      say("week", WEEK.map((value) => nativeSpark([value, value], { max: 700 })).join(" "), 2);
+      say("days", nativeColumns(["M", "T", "W", "T", "F", "S", "S"].map((letter, i) => [i * 47 + 13, i === day ? "▲" : letter] as const)), 1);
     }
   };
 }

@@ -2,160 +2,194 @@ import type { Demo } from "./kit.js";
 import { activityScreen } from "./activity.js";
 import { capsuleScreen } from "./capsule.js";
 import { launcherScreen, type AppTile } from "./launcher.js";
-import { messagesScreen, threadScreen } from "./messages.js";
+import { messagesScreen, threadScreen, type Inbox } from "./messages.js";
 import { focusScreen } from "./focus.js";
 import { musicScreen } from "./music.js";
+import { noteScreen, notesScreen, type Shelf } from "./notes.js";
 import { routeScreen } from "./route.js";
 import { weatherScreen } from "./weather.js";
 
 export type { Beat, Demo } from "./kit.js";
 
 const APPS: AppTile[] = [
-  { name: "Weather", icon: "cloud-sun", status: "29° · Sunny" },
-  { name: "Focus", icon: "timer", status: "No timer running" },
-  { name: "Music", icon: "music", status: "Harbour Lights" },
-  { name: "Route", icon: "navigation", status: "Home · 3.7 km" },
-  { name: "Activity", icon: "activity", status: "8 420 steps" },
-  { name: "Messages", icon: "message", status: "3 unread" }
+  { name: "Weather", status: "29° Sunny" },
+  { name: "Focus", status: "Ready" },
+  { name: "Music", status: "Paused" },
+  { name: "Route", status: "1.9 km" },
+  { name: "Activity", status: "8 420 steps" },
+  { name: "Messages", status: "3 chats" }
 ];
 
 /** Every app behind the launcher, each with its state made new. */
 function apps() {
-  const inbox = { open: 0 };
+  const inbox: Inbox = { open: 0 };
   return [weatherScreen(), focusScreen(), musicScreen(), routeScreen(), activityScreen(), messagesScreen(inbox), threadScreen(inbox)];
 }
 
+/**
+ * The demos, each with a storyboard: what to touch and when, and what to say
+ * about it under the picture. The same storyboard drives autoplay in the
+ * preview, the films, and the tests that hold each demo to a time budget on
+ * the simulated link.
+ */
 export const demos: Demo[] = [
-  {
-    id: "capsule",
-    title: "Capsule",
-    blurb: "One small shape at the top of the view that morphs into whatever is happening: nine components, one morph call.",
-    create: () => [capsuleScreen()],
-    length: 17000,
-    script: [
-      { at: 0, caption: "A weather pill. Nothing is moving, so nothing is being sent" },
-      { at: 1600, caption: "A message arrives: the pill becomes the card" },
-      { at: 5100, caption: "And the card becomes the pill again" },
-      { at: 6200, input: "scroll-down" }, { at: 6200, caption: "Scroll: the same capsule, a different job" },
-      { at: 7400, input: "tap" }, { at: 7400, caption: "Tap: it opens. The timer never stopped counting" },
-      { at: 9400, input: "scroll-down" }, { at: 9400, caption: "Any shape can become any other" },
-      { at: 10700, input: "tap" },
-      { at: 12700, input: "scroll-down" },
-      { at: 13900, input: "tap" }, { at: 13900, caption: "Each one draws only its contents; the morph draws the outline" },
-      { at: 15700, input: "tap" }
-    ]
-  },
   {
     id: "home",
     title: "Home",
-    blurb: "Spring-driven focus, staggered entrance, apps that open out of their tiles.",
+    blurb: "A launcher with nothing drawn: seven text containers, and a focus that moves in a tenth of a second.",
     create: () => [launcherScreen(APPS), ...apps()],
-    length: 13200,
+    length: 15000,
     script: [
-      { at: 0, caption: "Tiles arrive one after another" },
-      { at: 1400, input: "scroll-down" }, { at: 1650, input: "scroll-down" }, { at: 1900, input: "scroll-down" },
-      { at: 1400, caption: "The focus ring rides two springs" },
-      { at: 3000, input: "tap" }, { at: 3000, caption: "Tap: the app grows out of its tile" },
-      { at: 5300, input: "double-tap" }, { at: 5300, caption: "Double tap: it folds back in" },
-      { at: 6500, input: "scroll-up" },
-      { at: 7100, input: "tap" }, { at: 7100, caption: "Every app opens from where it lives" },
-      { at: 8700, input: "tap" },
-      { at: 10200, input: "double-tap" },
-      { at: 11300, input: "scroll-up" }, { at: 11500, input: "scroll-up" }, { at: 11700, input: "scroll-up" },
-      { at: 11700, caption: "Nothing that way: the ring leans on the edge and comes back" }
+      { at: 0, caption: "Seven text containers. The page arrives whole, in one call" },
+      { at: 1500, input: "scroll-down" }, { at: 1500, caption: "Moving the focus is two text updates" },
+      { at: 2100, input: "scroll-down" },
+      { at: 2900, input: "scroll-up" }, { at: 3500, input: "scroll-up" },
+      { at: 4600, input: "tap" }, { at: 4600, caption: "Tap: a new page. Its words come with it; its one picture follows" },
+      { at: 6300, input: "scroll-down" }, { at: 6300, caption: "The chart is text too, so it can move" },
+      { at: 7800, input: "double-tap" }, { at: 7800, caption: "Double tap: back" },
+      { at: 8800, input: "scroll-down" }, { at: 9400, input: "scroll-down" },
+      { at: 10300, input: "tap" }, { at: 10300, caption: "Every app is a page of its own" },
+      { at: 11600, input: "tap" },
+      { at: 13800, input: "double-tap" }
     ]
   },
   {
     id: "weather",
     title: "Weather",
-    blurb: "One chart bending between three measurements and two time spans; a figure on wheels.",
+    blurb: "One picture, sent once — and a chart made of characters, which bends from one series into the next on the glasses.",
     create: () => [weatherScreen()],
-    length: 9500,
+    length: 11000,
     script: [
-      { at: 0, caption: "The figure counts up; the icon draws itself" },
-      { at: 2200, input: "scroll-down" }, { at: 2200, caption: "Scroll: the line bends into the next series" },
-      { at: 3900, input: "scroll-down" },
-      { at: 5600, input: "tap" }, { at: 5600, caption: "Tap: 24 hours resample into 7 days" },
+      { at: 0, caption: "Words and chart arrive with the page; the picture a moment later" },
+      { at: 2000, input: "scroll-down" }, { at: 2000, caption: "Scroll: the columns slide to the next measurement" },
+      { at: 3800, input: "scroll-down" },
+      { at: 5600, input: "tap" }, { at: 5600, caption: "Tap: twenty-four hours become seven days" },
       { at: 7400, input: "scroll-up" },
-      { at: 8300, input: "tap" }
+      { at: 8800, input: "tap" }, { at: 8800, caption: "None of this sent an image" }
     ]
   },
   {
     id: "focus",
     title: "Focus",
-    blurb: "A picker wheel that becomes a ring that becomes a tick; seconds that roll; an icon that bends.",
+    blurb: "A timer with no pictures: big digits made of block characters, which roll when you choose and land on the second.",
     create: () => [focusScreen()],
-    length: 19000,
+    length: 19500,
     script: [
-      { at: 0, caption: "A picker wheel on a spring" },
-      { at: 900, input: "scroll-up" }, { at: 1300, input: "scroll-up" },
-      { at: 2400, input: "tap" }, { at: 2400, caption: "Tap: the wheel morphs into a ring" },
-      { at: 4200, caption: "Seconds roll; the ring empties" },
-      { at: 6000, input: "tap" }, { at: 6000, caption: "Pause: the icon bends from one shape to the other" },
-      { at: 7600, input: "tap" },
-      { at: 9000, caption: "Seconds roll; the ring empties" },
-      { at: 14100, caption: "Done: the ring closes and the tick draws itself" },
-      { at: 16800, input: "tap" }, { at: 16800, caption: "And back to the wheel" }
+      { at: 0, caption: "Big digits, and not a pixel drawn: they are block characters" },
+      { at: 1200, input: "scroll-down" }, { at: 1200, caption: "So they can roll — and the glasses see the steps" },
+      { at: 2100, input: "scroll-up" },
+      { at: 3000, input: "scroll-up" },
+      { at: 4000, input: "tap" }, { at: 4000, caption: "Tap: start. A second is one text update, sent to land on the second" },
+      { at: 7400, input: "tap" }, { at: 7400, caption: "Pause" },
+      { at: 9000, input: "tap" }, { at: 9000, caption: "And on. The bar is text too, so it drains smoothly" },
+      { at: 15600, caption: "Done" },
+      { at: 17800, input: "tap" }, { at: 17800, caption: "Tap: again" }
     ]
   },
   {
     id: "music",
     title: "Music",
-    blurb: "Play bends into pause; artwork is pushed out by the next cover; titles re-letter themselves.",
+    blurb: "A cover in flat grays and a button; levels and position are text, and keep moving.",
     create: () => [musicScreen()],
-    length: 10500,
+    length: 12500,
     script: [
-      { at: 0, caption: "Paused" },
-      { at: 900, input: "tap" }, { at: 900, caption: "Tap: play bends into pause, the levels rise" },
-      { at: 3200, input: "scroll-down" }, { at: 3200, caption: "Scroll: the next cover pushes in, the title re-letters" },
-      { at: 5400, input: "scroll-down" },
-      { at: 7400, input: "scroll-up" },
-      { at: 9000, input: "tap" }, { at: 9000, caption: "Pause: the levels sink rather than stop" }
+      { at: 0, caption: "Paused. Two small pictures; the rest is text" },
+      { at: 1400, input: "tap" }, { at: 1400, caption: "Tap: play. The levels are characters, sent ten times a second" },
+      { at: 4600, input: "scroll-down" }, { at: 4600, caption: "Scroll: the words change at once, the cover a moment after" },
+      { at: 6800, input: "scroll-down" },
+      { at: 8800, input: "scroll-up" },
+      { at: 10600, input: "tap" }, { at: 10600, caption: "Pause: the levels sink rather than stop" }
     ]
   },
   {
     id: "route",
     title: "Route",
-    blurb: "An arrow that bends from one turn into the next, a path that knows how far along it you are, a map that opens out.",
+    blurb: "One drawn arrow that bends into the next turn; a distance that counts down in words.",
     create: () => [routeScreen()],
-    length: 14000,
+    length: 16500,
     script: [
-      { at: 0, caption: "The distance clicks down; the marker rides the path" },
-      { at: 1800, input: "scroll-down" }, { at: 1800, caption: "Skip ahead: at the turn, the arrow bends into the next one" },
-      { at: 4600, input: "scroll-down" },
-      { at: 7200, input: "tap" }, { at: 7200, caption: "Tap: the map opens out of its corner, zooming out as it goes" },
-      { at: 9200, input: "scroll-down" }, { at: 9200, caption: "The same path, redrawn sharp at every size" },
-      { at: 12200, input: "tap" }, { at: 12200, caption: "And folds back to follow you" }
+      { at: 0, caption: "The distance counts down in words: 65 ms an update" },
+      { at: 2200, input: "scroll-down" }, { at: 2200, caption: "At a turn the arrow becomes the next one: a single update" },
+      { at: 4400, input: "scroll-down" },
+      { at: 6400, input: "tap" }, { at: 6400, caption: "Tap: the same square shows the whole route" },
+      { at: 8400, input: "scroll-down" },
+      { at: 10000, input: "scroll-down" },
+      { at: 11400, input: "tap" }, { at: 11400, caption: "And the arrow again" },
+      { at: 12600, input: "scroll-down" },
+      { at: 14000, input: "scroll-down" }, { at: 14000, caption: "Arrived. Nothing is moving, so nothing is being sent" }
     ]
   },
   {
     id: "activity",
     title: "Activity",
-    blurb: "Rings on springs, counts on wheels, bars that grow in one after another.",
+    blurb: "Three bars in one text container, moving together; a ring that gets there in a pose or two.",
     create: () => [activityScreen()],
-    length: 8500,
+    length: 10500,
     script: [
-      { at: 0, caption: "Rings spring up; counts roll; bars grow in turn" },
-      { at: 2400, input: "scroll-up" }, { at: 2400, caption: "Another day: every figure heads for its new value" },
-      { at: 3900, input: "scroll-up" },
-      { at: 5400, input: "scroll-up" },
-      { at: 6900, input: "tap" }, { at: 6900, caption: "Back to today" }
+      { at: 0, caption: "The bars are one text container: all three move in one update" },
+      { at: 2600, input: "scroll-up" }, { at: 2600, caption: "Another day: every figure heads for its new value" },
+      { at: 4400, input: "scroll-up" },
+      { at: 6200, input: "scroll-up" },
+      { at: 8200, input: "tap" }, { at: 8200, caption: "Back to today" }
     ]
   },
   {
     id: "messages",
     title: "Messages",
-    blurb: "A typing pill that becomes the message; a quick reply that travels up to become a bubble.",
-    create: () => { const inbox = { open: 0 }; return [messagesScreen(inbox), threadScreen(inbox)]; },
-    length: 12500,
+    blurb: "An inbox and a conversation with no image containers at all; a new message is a new page.",
+    create: () => { const inbox: Inbox = { open: 0 }; return [messagesScreen(inbox), threadScreen(inbox)]; },
+    length: 14500,
     script: [
-      { at: 0, caption: "Rows slide in; the highlight is one bar on a spring" },
-      { at: 1300, input: "scroll-down" }, { at: 1700, input: "scroll-up" },
-      { at: 2600, input: "tap" }, { at: 2600, caption: "Tap: the thread covers the list" },
-      { at: 5000, caption: "The typing pill becomes the message it was typing" },
-      { at: 7000, input: "scroll-down" }, { at: 7000, caption: "Pick a quick reply" },
-      { at: 8000, input: "tap" }, { at: 8000, caption: "It travels up and settles into a bubble" },
-      { at: 10600, input: "double-tap" }, { at: 10600, caption: "Double tap: back" }
+      { at: 0, caption: "Three text containers. The highlight is which one is bright" },
+      { at: 1400, input: "scroll-down" }, { at: 2100, input: "scroll-up" },
+      { at: 3200, input: "tap" }, { at: 3200, caption: "Tap: a page of bubbles. The glasses draw the boxes" },
+      { at: 4300, caption: "Someone is typing: three characters, changed a few times a second" },
+      { at: 6000, caption: "A message arrives: the page is built again, with one more bubble" },
+      { at: 8000, input: "scroll-down" }, { at: 8000, caption: "Pick a reply" },
+      { at: 8800, input: "scroll-down" },
+      { at: 10000, input: "tap" }, { at: 10000, caption: "Send: one more page" },
+      { at: 12600, input: "double-tap" }, { at: 12600, caption: "Double tap: back" }
+    ]
+  },
+  {
+    id: "notes",
+    title: "Notes",
+    blurb: "A list and a long text that the glasses move themselves: a swipe is answered on the glasses, and nothing is sent.",
+    create: () => { const shelf: Shelf = { open: -1 }; return [notesScreen(shelf), noteScreen(shelf)]; },
+    length: 16500,
+    script: [
+      { at: 0, caption: "A list the glasses draw. Its focus is theirs to move" },
+      { at: 1300, input: "scroll-down" }, { at: 1300, caption: "Swipe: the focus moves on the glasses. Nothing crosses the link" },
+      { at: 1600, input: "scroll-down" }, { at: 1900, input: "scroll-down" }, { at: 2200, input: "scroll-down" },
+      { at: 2800, input: "scroll-up" }, { at: 3100, input: "scroll-up" }, { at: 3400, input: "scroll-up" },
+      { at: 4200, input: "tap" }, { at: 4200, caption: "Tap: now the app hears which row, and says what is in it" },
+      { at: 5700, input: "tap" }, { at: 5700, caption: "Again: the whole note, in a slot the glasses scroll" },
+      { at: 7000, input: "scroll-down" }, { at: 7000, caption: "A swipe is a line, moved by the glasses the moment it is made" },
+      { at: 7250, input: "scroll-down" }, { at: 7500, input: "scroll-down" }, { at: 7750, input: "scroll-down" },
+      { at: 8000, input: "scroll-down" }, { at: 8250, input: "scroll-down" },
+      { at: 8900, input: "scroll-up" }, { at: 9150, input: "scroll-up" }, { at: 9400, input: "scroll-up" },
+      { at: 10000, input: "scroll-down" }, { at: 10250, input: "scroll-down" }, { at: 10500, input: "scroll-down" },
+      { at: 11500, input: "scroll-down" }, { at: 11500, caption: "Past the end the swipe is the app's: the next note, in one text update" },
+      { at: 12900, input: "scroll-down" }, { at: 13150, input: "scroll-down" },
+      { at: 14400, input: "double-tap" }, { at: 14400, caption: "Double tap: back" }
+    ]
+  },
+  {
+    id: "capsule",
+    title: "Capsule",
+    blurb: "One drawn shape that becomes whatever is happening, with words that wait for it.",
+    create: () => [capsuleScreen()],
+    length: 17500,
+    script: [
+      { at: 0, caption: "A pill: an outline and an icon, a few hundred bytes" },
+      { at: 1600, caption: "A message arrives: the shape first, then its words" },
+      { at: 5200, caption: "And back" },
+      { at: 6600, input: "scroll-down" }, { at: 6600, caption: "Scroll: the same capsule, a different job" },
+      { at: 8000, input: "tap" }, { at: 8000, caption: "Tap: it opens. The bar inside is text" },
+      { at: 10400, input: "scroll-down" }, { at: 10400, caption: "Any state to any other" },
+      { at: 11800, input: "tap" }, { at: 11800, caption: "Levels, moving, inside a drawn card" },
+      { at: 14600, input: "tap" },
+      { at: 15800, input: "scroll-down" }
     ]
   }
 ];

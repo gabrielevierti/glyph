@@ -1,14 +1,31 @@
 {
   "name": "@gabrielevierti/glyph",
-  "version": "0.6.0",
-  "description": "A graphics and UI framework for Even Realities G2 smart glasses.",
+  "version": "0.7.0",
+  "description": "The UI framework for Even Realities G2 smart glasses: text the glasses draw, pictures where they are needed, and motion paced for the Bluetooth link.",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gabrielevierti/glyph.git"
   },
-  "keywords": ["even-realities", "g2", "smart-glasses", "graphics", "ui", "components", "hud", "icons", "animation", "motion", "framebuffer", "gray4"],
+  "keywords": [
+    "even-realities",
+    "g2",
+    "even-hub",
+    "smart-glasses",
+    "graphics",
+    "ui",
+    "components",
+    "hud",
+    "icons",
+    "animation",
+    "motion",
+    "native-text",
+    "bluetooth",
+    "simulator",
+    "framebuffer",
+    "gray4"
+  ],
   "sideEffects": false,
   "main": "./lib/glyph.js",
   "types": "./lib/types/index.d.ts",
@@ -22,31 +39,50 @@
       "types": "./lib/types/runtime.d.ts",
       "import": "./lib/runtime.js"
     },
+    "./cfw": {
+      "types": "./lib/types/cfw/index.d.ts",
+      "import": "./lib/cfw.js"
+    },
     "./fonts/*": "./lib/fonts/*",
     "./package.json": "./package.json"
   },
-  "files": ["lib", "src/glyph", "docs", "README.md", "CHANGELOG.md", "LICENSE"],
+  "files": [
+    "lib",
+    "src/glyph",
+    "src/cfw",
+    "docs",
+    "examples",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "scripts": {
     "dev": "vite",
     "host": "vite --host 0.0.0.0",
+    "examples": "vite --open /examples/",
     "build": "npm run build:lib && npm run build:app",
-    "build:lib": "node tools/clean-lib.mjs && vite build --config vite.lib.config.ts && tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "build:lib": "node tools/clean-lib.mjs && vite build --config vite.lib.config.ts && tsc -p tsconfig.build.json && tsc -p tsconfig.cfw.json",
     "build:app": "vite build",
+    "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "node tests/run.mjs",
+    "test:cfw": "node tests/cfw.mjs",
+    "test:link": "node tests/link.mjs",
+    "test:sim": "node tests/sim.mjs",
+    "test:gray-fast": "node --experimental-strip-types tests/gray-fast.mjs",
+    "compare": "node tools/compare.mjs",
+    "record": "node tools/record.mjs",
     "ink": "node tests/ink.mjs",
     "snapshot": "node tests/snapshot.mjs",
     "tiles": "node tests/tiles.mjs",
     "font": "node tools/build-font.mjs",
+    "font:native": "node tools/build-native-font.mjs",
     "catalog": "node tools/catalog.mjs",
     "bench": "node tools/bench.mjs",
-    "record": "node tools/record.mjs",
-    "test:gray-fast": "node --experimental-strip-types tests/gray-fast.mjs",
     "sim": "evenhub-simulator http://localhost:5173",
-    "pack": "npm run build:app && evenhub pack",
-    "prepublishOnly": "npm run typecheck && npm test && npm run catalog -- --check && npm run build:lib",
-    "check": "npm run typecheck && npm run test:gray-fast && npm test && npm run catalog -- --check && npm run build:lib"
+    "pack": "npm run build:app && evenhub pack app.json dist -o glyph.ehpk",
+    "check": "npm run typecheck && npm run test:gray-fast && npm test && npm run test:link && npm run test:cfw && npm run catalog -- --check && npm run build:lib",
+    "prepublishOnly": "npm run check"
   },
   "peerDependencies": {
     "@evenrealities/even_hub_sdk": ">=0.0.13"
@@ -57,9 +93,9 @@
     }
   },
   "devDependencies": {
-    "@evenrealities/even_hub_sdk": "0.0.13",
+    "@evenrealities/even_hub_sdk": "^0.0.16",
     "@evenrealities/evenhub-cli": "^0.1.11",
-    "@evenrealities/evenhub-simulator": "^0.8.0",
+    "@evenrealities/evenhub-simulator": "^0.9.5",
     "@types/node": "^22.0.0",
     "playwright": "^1.50.0",
     "typescript": "^5.8.3",

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glyph · custom firmware</title>
+  <style>
+    body { margin: 0; background: #060908; color: #9fb8ad; font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; }
+    main { display: grid; gap: 14px; justify-items: center; padding: 20px; }
+    canvas { width: min(640px, 96vw); image-rendering: pixelated; border-radius: 18px; box-shadow: 0 0 0 1px #12201a; }
+    nav { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    button { background: #0f1a15; color: #bfe9d2; border: 1px solid #1f3a2d; border-radius: 10px; padding: 8px 14px; font: inherit; cursor: pointer; }
+    button#connect { border-color: #3f8f69; }
+    #status { min-height: 1.5em; color: #6f8f80; }
+  </style>
+</head>
+<body>
+  <main>
+    <canvas id="lens" width="640" height="480"></canvas>
+    <nav>
+      <button data-scene="launcher">Launcher</button>
+      <button data-scene="navigate">Navigate</button>
+      <button data-scene="music">Music</button>
+      <button data-scene="panel">Panel</button>
+      <button id="connect">Connect glasses</button>
+    </nav>
+    <div id="status">↓ ↑ to move, Enter to tap. Glasses must run g2flash (voids the warranty).</div>
+  </main>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

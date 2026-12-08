@@ -1,243 +1,180 @@
-import {
-  Spring, Tween, appear, avatar, badge, ease, fadeGray, gray as G, iconDrawOn, interval, morph, radius as R,
-  requestFrame, springs, stagger, type as T, wave, wrap
-} from "../glyph/index.js";
-import type { GlyphRaster, MorphEnd, Rect, Screen } from "../glyph/index.js";
-import { chrome, rect } from "./kit.js";
+import { TILE_NONE, Tween, ease, nativeColumns, nativeReveal, nativeTab, nativeWidth, nativeWrap, requestFrameAt, textSlot } from "../glyph/index.js";
+import type { Screen, TextSlot } from "../glyph/index.js";
+import { FOOT, HEAD, WIDTH, chrome } from "./kit.js";
 
 /**
- * Messages — a list of conversations, and one of them.
+ * Messages — an inbox and a conversation, with no image containers at all.
  *
- * The thread is where `morph` earns its keep. The "typing…" pill does not
- * disappear when the message arrives: it *becomes* the message, its box
- * growing to the bubble's size while dots give way to words. And a quick
- * reply is not sent by vanishing from the bottom of the screen and turning up
- * in the conversation — the chip itself travels there and settles into a
- * bubble. In both cases the morph draws the outline and each end draws only
- * what goes inside it, so the outline stays one crisp line all the way.
+ * The inbox is three text containers. Moving the highlight is two updates:
+ * one row goes dim, the next goes bright.
+ *
+ * The conversation is a page of bubbles, and each bubble is a text container
+ * with a box round it — the glasses draw the box. A container cannot be added
+ * to a page, so when a message arrives the page is built again, with one more
+ * bubble in it (`app.relayout()`): one call, every word in place when it
+ * lands. The dots that say someone is typing are three characters, changed
+ * a few times a second, and the message that follows them types itself into
+ * its bubble (`nativeReveal`) — fifteen characters' worth of updates a second.
  */
 
-interface Chat { initials: string; name: string; last: string; time: string; unread?: number; presence?: "online" | "away" | "busy" | "offline"; }
+interface Message { mine: boolean; text: string; }
+interface Thread { name: string; time: string; preview: string; messages: Message[]; incoming?: string; }
 
-const CHATS: Chat[] = [
-  { initials: "MR", name: "Marta", last: "Perfect.", time: "now", unread: 2, presence: "online" },
-  { initials: "LB", name: "Luca", last: "Sent you the route for Sunday", time: "12:04", presence: "away" },
-  { initials: "HO", name: "Harbour office", last: "Berth 14 is free from six", time: "Mon", unread: 1 },
-  { initials: "DS", name: "Dario", last: "Back on Thursday, will call then", time: "Sun", presence: "offline" }
-];
-const ROW = 44;
-const LIST: Rect = rect(22, 50, 532, ROW * CHATS.length);
+const REPLIES = ["On my way", "Give me ten", "Call you later"];
 
-/** Shared between the two screens: which conversation is open. */
-interface Inbox { open: number; }
+function threads(): Thread[] {
+  return [
+    {
+      name: "Ines Duarte", time: "14:28", preview: "Are you close? We have the table",
+      messages: [{ mine: false, text: "Are you close? We have the table" }, { mine: true, text: "Just leaving the office" }],
+      incoming: "No rush. I ordered for you"
+    },
+    {
+      name: "Tom Okafor", time: "13:55", preview: "Sent you the drawings",
+      messages: [{ mine: true, text: "Did the drawings go out?" }, { mine: false, text: "Sent you the drawings" }]
+    },
+    {
+      name: "Studio", time: "Mon", preview: "Friday is moved to 10:00",
+      messages: [{ mine: false, text: "Friday is moved to 10:00" }]
+    }
+  ];
+}
 
-export function messagesScreen(inbox: Inbox = { open: 0 }): Screen {
-  const focus = new Spring(0, springs.snappy);
-  let selected = 0;
-  let visits = 0;
+export interface Inbox { open: number; threads?: Thread[]; }
+
+const all = (inbox: Inbox): Thread[] => (inbox.threads ??= threads());
+
+export function messagesScreen(inbox: Inbox): Screen {
+  let focused = 0;
+  const rows = [0, 1, 2].map((i) => textSlot(`row${i}`, 24, 44 + i * 62, WIDTH, 2));
 
   return {
     name: "Messages",
-
-    onEnter() { visits++; },
+    layout: TILE_NONE,
+    text: [...rows, HEAD, FOOT],
 
     onInput(event, app) {
+      const list = all(inbox);
       if (event.type === "scroll-down" || event.type === "scroll-up") {
-        const next = selected + (event.type === "scroll-down" ? 1 : -1);
-        if (next < 0 || next >= CHATS.length) { focus.nudge(next < 0 ? -6 : 6, app.now); return true; }
-        selected = next;
-        focus.to(next, app.now);
+        focused = Math.min(list.length - 1, Math.max(0, focused + (event.type === "scroll-down" ? 1 : -1)));
         return true;
       }
       if (event.type === "tap") {
-        inbox.open = selected;
-        app.push("Thread", { transition: "cover" });
+        inbox.open = focused;
+        app.push("Thread", { transition: { kind: "cover", duration: 280 } });
         return true;
       }
       return false;
     },
 
-    render({ g, now, age }) {
-      chrome(g, "Messages", [
-        { gesture: "scroll-down", label: "NEXT" }, { gesture: "scroll-up", label: "PREVIOUS" },
-        { gesture: "tap", label: "OPEN" }, { gesture: "double-tap", label: "BACK" }
-      ], { accessory: "3 UNREAD" });
-
-      const intro = visits <= 1 ? age : Infinity;
-
-      // The highlight is one bar on a spring; the rows under it never move.
-      const y = LIST.y + focus.valueAt(now) * ROW;
-      const lit = stagger(0, intro, { duration: 300 });
-      g.roundRect({ x: LIST.x, y: y + 3, width: 2.5, height: ROW - 8 }, 1.5, { fill: fadeGray(G.max, lit) });
-      g.roundRect({ x: LIST.x, y: y + 1, width: LIST.width, height: ROW - 4 }, R.md, { stroke: fadeGray(G.hairline, lit), width: 1 });
-
-      CHATS.forEach((chat, i) => {
-        const row = rect(LIST.x, LIST.y + i * ROW, LIST.width, ROW - 2);
-        appear(g, row, stagger(i, intro, { each: 70, duration: 300 }), (layer) => {
-          const cy = row.y + row.height / 2;
-          const on = i === selected;
-          avatar(layer, row.x + 30, cy, 14, { initials: chat.initials, presence: chat.presence, selected: on });
-          layer.text(chat.name, row.x + 56, cy - 8, T.bodyStrong, on ? G.max : G.primary, "left", "middle");
-          layer.text(chat.last, row.x + 56, cy + 9, T.caption, G.tertiary, "left", "middle");
-          layer.text(chat.time, row.x + row.width - 12, cy - 8, T.micro, G.tertiary, "right", "middle");
-          if (chat.unread) badge(layer, row.x + row.width - 20, cy + 9, chat.unread);
-        }, { effect: "right", distance: 18 });
+    render({ say }) {
+      const list = all(inbox);
+      chrome(say, "Messages", `${list.length} conversations`, "↓ Next", "↑ Previous", "Tap: open", "Double tap: back");
+      list.forEach((thread, i) => {
+        const on = i === focused;
+        const name = `${on ? "●" : "○"} ${thread.name}`;
+        say(`row${i}`, `${nativeTab(name, WIDTH - nativeWidth(thread.time) - 6)}${thread.time}\n      ${thread.preview}`, on ? 4 : 1);
       });
     }
   };
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+const BUBBLE = { border: 1, radius: 10, padding: 6 } as const;
+const INSET = BUBBLE.border + BUBBLE.padding;
+const WIDEST = 340;
 
-const PAD_X = 9;
-const PAD_Y = 5;
-const LEADING = 14;
-const THREAD: Rect = rect(30, 50, 516, 170);
-const TAIL_THEM: [number, number, number, number] = [9, 9, 9, 2];
-const TAIL_ME: [number, number, number, number] = [9, 9, 2, 9];
-
-const HISTORY: Array<{ me: boolean; text: string }> = [
-  { me: false, text: "Are you close? They are holding the table." },
-  { me: true, text: "Ten minutes. Just passing the lighthouse." },
-  { me: false, text: "Perfect." }
-];
-const INCOMING = "Table for four, by the window. I have ordered the usual for you.";
-const REPLIES = ["On my way", "Running late", "Call me"];
-
-/** A bubble's lines and the size they need. */
-function fit(g: GlyphRaster, text: string): { lines: string[]; width: number; height: number } {
-  const lines = wrap(g.measure, text, T.caption, THREAD.width * 0.62 - PAD_X * 2);
-  const widest = lines.reduce((w, line) => Math.max(w, g.measure(line, T.caption)), 0);
-  return { lines, width: Math.ceil(widest) + PAD_X * 2, height: lines.length * LEADING + PAD_Y * 2 };
-}
-
-/** What goes inside a bubble: its words, set from its top-left corner. */
-function words(g: GlyphRaster, r: Rect, lines: string[], gray: number): void {
-  lines.forEach((line, i) => g.text(line, r.x + PAD_X, r.y + PAD_Y + i * LEADING + LEADING / 2, T.caption, gray, "left", "middle"));
-}
-
-function bubble(g: GlyphRaster, r: Rect, lines: string[], me: boolean): void {
-  g.roundRect(r, me ? TAIL_ME : TAIL_THEM, { stroke: me ? G.strong : G.border, width: 1 });
-  words(g, r, lines, me ? G.max : G.primary);
-}
-
-export function threadScreen(inbox: Inbox = { open: 0 }): Screen {
-  const focusX = new Spring(0, springs.snappy);
-  const focusW = new Spring(0, springs.snappy);
-  const sent = new Tween(0, 620, ease.move);
+export function threadScreen(inbox: Inbox): Screen {
+  let enteredAt = 0;
+  let arrived = false;
   let choice = 0;
-  let reply: number | null = null;
-  let sentAt = 0;
-  let chips: Rect[] = [];
-  let offering = false;
+  let sent = false;
+  // How much of the newest message has been typed out, 0 to 1.
+  const typed = new Tween(1, 520, ease.linear);
+
+  const thread = (): Thread => all(inbox)[inbox.open] ?? all(inbox)[0];
+
+  /** The bubbles that fit, newest last, each as wide as its words. */
+  const bubbles = (): Array<{ slot: TextSlot; message: Message }> => {
+    const picked: Array<{ message: Message; width: number; height: number }> = [];
+    let used = 0;
+    for (const message of [...thread().messages].reverse()) {
+      const lines = nativeWrap(message.text, WIDEST - 2 * INSET);
+      const height = lines.length * 27 + 2 * INSET;
+      if (used + height > 142 || picked.length === 3) break;
+      used += height + 6;
+      picked.unshift({ message, width: Math.min(WIDEST, Math.max(...lines.map(nativeWidth)) + 2 * INSET + 6), height });
+    }
+    let y = 40;
+    return picked.map((b, i) => {
+      const slot: TextSlot = {
+        name: `bubble${i}`, x: b.message.mine ? 24 + WIDTH - b.width : 24, y, width: b.width, height: b.height,
+        ...BUBBLE, borderColor: b.message.mine ? 15 : 7
+      };
+      y += b.height + 6;
+      return { slot, message: b.message };
+    });
+  };
 
   return {
     name: "Thread",
-
-    onEnter() {
-      choice = 0;
-      reply = null;
-      offering = false;
-      sent.set(0);
-      focusW.set(0);
+    layout: TILE_NONE,
+    // Read again whenever the screen is laid out — which is what `relayout()` asks for.
+    get text(): TextSlot[] {
+      return [...bubbles().map((b) => b.slot), textSlot("typing", 24, 190, 300), textSlot("replies", 24, 222, WIDTH), HEAD, FOOT];
     },
+
+    onEnter(app) { enteredAt = app.now; arrived = thread().incoming === undefined; choice = 0; sent = false; typed.set(1); },
 
     onInput(event, app) {
       if (event.type === "scroll-down" || event.type === "scroll-up") {
-        if (reply !== null || !offering) return true;
-        const next = choice + (event.type === "scroll-down" ? 1 : -1);
-        if (next < 0 || next >= REPLIES.length) { focusX.nudge(next < 0 ? -300 : 300, app.now); return true; }
-        choice = next;
-        focusX.to(chips[next].x, app.now);
-        focusW.to(chips[next].width, app.now);
+        if (!sent) choice = (choice + (event.type === "scroll-down" ? 1 : -1) + REPLIES.length) % REPLIES.length;
         return true;
       }
       if (event.type === "tap") {
-        if (reply === null && offering) { reply = choice; sentAt = app.now; sent.to(1, app.now); }
+        if (sent) return true;
+        // A new bubble is a new container, so the page is built again.
+        thread().messages.push({ mine: true, text: REPLIES[choice] });
+        thread().preview = `You: ${REPLIES[choice]}`;
+        sent = true;
+        app.relayout();
         return true;
       }
       return false;
     },
 
-    render({ g, now, age }) {
-      const chat = CHATS[inbox.open] ?? CHATS[0];
-      chrome(g, chat.name, reply === null
-        ? [{ gesture: "scroll-down", label: "NEXT REPLY" }, { gesture: "tap", label: "SEND" }, { gesture: "double-tap", label: "BACK" }]
-        : [{ gesture: "double-tap", label: "BACK" }],
-      { subtitle: chat.presence === "online" ? "online" : undefined });
+    render({ now, say, app }) {
+      const t = thread();
+      const waiting = !arrived && t.incoming !== undefined;
+      const age = now - enteredAt;
+      if (waiting && age >= 2600) {
+        t.messages.push({ mine: false, text: t.incoming as string });
+        t.preview = t.incoming as string;
+        t.incoming = undefined;
+        arrived = true;
+        typed.set(0).to(1, now);
+        // One more bubble is one more container: the page is built again, and
+        // what is said below goes with it.
+        app.relayout();
+      }
+      const typing = !arrived && t.incoming !== undefined;
+      // Nothing here moves between one beat of the dots and the next, so the
+      // screen says when the next one is and is left alone until then.
+      if (typing) requestFrameAt(enteredAt + Math.min(2600, age < 900 ? 900 : (Math.floor(age / 300) + 1) * 300));
 
-      // ── What has already been said ──────────────────────────────────────
-      let y = THREAD.y;
-      HISTORY.forEach((message, i) => {
-        const size = fit(g, message.text);
-        const box = rect(message.me ? THREAD.x + THREAD.width - size.width : THREAD.x, y, size.width, size.height);
-        appear(g, box, stagger(i, age, { delay: 150, each: 110, duration: 300 }), (layer) => bubble(layer, box, size.lines, message.me));
-        y += size.height + 6;
+      chrome(say, t.name, sent ? "Sent" : "", sent ? "" : "↓↑ Reply", sent ? "" : "Tap: send", "Double tap: back");
+      // The newest message types itself into its bubble; the rest are simply there.
+      const shown = bubbles();
+      shown.forEach((b, i) => {
+        const newest = i === shown.length - 1 && !b.message.mine;
+        say(b.slot.name, newest ? nativeReveal(b.message.text, typed.valueAt(now)) : b.message.text, b.message.mine ? 4 : 3);
       });
 
-      // ── Typing… and then the message the typing turns into ──────────────
-      const arriving = fit(g, INCOMING);
-      const typing: MorphEnd = {
-        rect: rect(THREAD.x, y, 46, 24), radius: TAIL_THEM,
-        draw(layer, r) {
-          for (let i = 0; i < 3; i++) {
-            layer.circle(r.x + 13 + i * 10, r.y + r.height / 2, 2.4, { fill: Math.round(5 + 9 * wave(now - i * 160, 900)) });
-          }
-        }
-      };
-      const message: MorphEnd = {
-        rect: rect(THREAD.x, y, arriving.width, arriving.height), radius: TAIL_THEM, fit: "crop",
-        draw(layer, r) { words(layer, r, arriving.lines, G.primary); }
-      };
-      const shown = interval(age, 900, 1200, ease.outCubic);
-      const becomes = interval(age, 2500, 3050, ease.move);
-      if (age < 3600) requestFrame();          // this screen's own timeline, read off its age
-      if (shown > 0) {
-        appear(g, typing.rect, shown, (layer) => { morph(layer, becomes, typing, message, { container: { stroke: G.border } }); }, { effect: "rise" });
-      }
-      y += arriving.height + 6;
-
-      // ── Quick replies, and the one that leaves to become a bubble ───────
-      const offered = interval(age, 3200, 3500, ease.outCubic);
-      const going = sent.valueAt(now);
-      chips = [];
-      let x = THREAD.x;
-      for (const label of REPLIES) {
-        const width = Math.ceil(g.measure(label, T.caption)) + 22;
-        chips.push(rect(x, 232, width, 22));
-        x += width + 8;
-      }
-      if (focusW.target === 0) { focusX.set(chips[0].x); focusW.set(chips[0].width); }
-      offering = offered >= 1;
-
-      chips.forEach((chip, i) => {
-        if (i === reply) return;
-        // The ones not chosen stand aside as the chosen one goes.
-        appear(g, chip, offered * (1 - interval(going, 0, 0.4)), (layer) => {
-          layer.roundRect(chip, 8, { stroke: i === choice && reply === null ? G.max : G.secondary, width: 1 });
-          layer.text(REPLIES[i], chip.x + chip.width / 2, chip.y + 11, T.caption, i === choice && reply === null ? G.max : G.secondary, "center", "middle");
-        }, { effect: "rise", distance: 6 });
-      });
-      if (offered >= 1 && reply === null) {
-        g.roundRect({ x: focusX.valueAt(now) - 3, y: 229, width: focusW.valueAt(now) + 6, height: 28 }, 11, { stroke: G.max, width: 1.5 });
-      }
-      if (reply !== null) {
-        const size = fit(g, REPLIES[reply]);
-        const label = REPLIES[reply];
-        const centred = (gray: number) => (layer: GlyphRaster, r: Rect): void => {
-          layer.text(label, r.x + r.width / 2, r.y + r.height / 2, T.caption, gray, "center", "middle");
-        };
-        const landed = morph(g, going,
-          { rect: chips[reply], radius: 8, draw: centred(G.max) },
-          { rect: rect(THREAD.x + THREAD.width - size.width, y, size.width, size.height), radius: TAIL_ME, draw: centred(G.max) },
-          { container: { stroke: G.strong } });
-        // Once it has landed: a tick writes itself beside it.
-        const delivered = stagger(0, now - sentAt, { delay: 650, duration: 450 });
-        if (delivered > 0) {
-          g.text("Delivered", landed.x - 22, landed.y + landed.height / 2, T.micro, fadeGray(G.tertiary, delivered), "right", "middle");
-          iconDrawOn(g, "check", delivered, landed.x - 12, landed.y + landed.height / 2, 11, G.secondary);
-        }
-      }
+      // Someone is typing: three dots, one of them lit, moving along.
+      const beat = Math.floor(age / 300) % 3;
+      say("typing", typing && age >= 900 ? [0, 1, 2].map((i) => (i === beat ? "●" : "○")).join(" ") : "", 2);
+      say("replies", sent ? "" : nativeColumns(REPLIES.flatMap((reply, i) => [
+        [i * 176, i === choice ? "▶" : ""] as const, [i * 176 + 26, reply] as const
+      ])), 2);
     }
   };
 }

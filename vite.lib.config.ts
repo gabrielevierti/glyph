@@ -3,7 +3,9 @@ import { defineConfig } from "vite";
 /**
  * Library build.
  *
- * Two entries, because `runtime` is the only module that touches the Even SDK.
+ * Three entries: `runtime` is the only module that touches the Even SDK, and
+ * `cfw` — for glasses with custom firmware — is GPL-3.0 where the rest is MIT,
+ * so nobody gets it without asking for it.
  * Anyone rendering to a preview, a test, or a PNG should be able to install
  * Glyph without pulling in a bridge they will never call — which is why the SDK
  * is an optional peer dependency and is left external here.
@@ -20,7 +22,8 @@ export default defineConfig({
     lib: {
       entry: {
         glyph: "src/glyph/index.ts",
-        runtime: "src/glyph/runtime.ts"
+        runtime: "src/glyph/runtime.ts",
+        cfw: "src/cfw/index.ts"
       },
       formats: ["es"]
     },

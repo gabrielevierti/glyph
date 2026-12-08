@@ -1,0 +1,595 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body><script type="module">
+// What 0.7 is about: the link. Compression, what an update costs, the rules
+// the glasses enforce, text the glasses draw, and the order and timing of
+// what is sent — all on a clock stepped by hand, so every run is the same.
+import {
+  GlyphFrame, LINKS, LinkEstimator, NATIVE_BIG_LINES, NATIVE_BLANK, NATIVE_CELL, SimulatedGlasses, TILE_NONE,
+  Tween, ease, hintGray4, imageCost, loadFontSet, lz4Compress, lz4Decompress, lz4Size, matrixText,
+  nativeAlign, nativeBar, nativeBig, nativeBigRoll, nativeBigWidth, nativeColumns, nativeCount, nativeDots, nativeFade,
+  nativeMissing, nativeProblems, nativeReveal, nativeSlide, nativeSpark, nativeSpinner, nativeSupports, nativeTab,
+  nativeWidth, nativeWrap, measureMotion, pageCost, region, regions, rehearse, requestFrame, requestFrameAt, textCost,
+  textSlot, utf8Length, validateLayout,
+  GlyphApp, NATIVE_LIST, NATIVE_SCROLL, listSlot, nativeListScroll, nativeScrollRange, nativeScrollText, nativeTextPainter, slotInner
+} from "/src/glyph/index.ts";
+import { demos } from "/src/demos/index.ts";
+import { clock } from "/examples/clock.ts";
+import { counter } from "/examples/counter.ts";
+import { gauge } from "/examples/gauge.ts";
+import { hello } from "/examples/hello.ts";
+import { menu } from "/examples/menu.ts";
+import { reader } from "/examples/reader.ts";
+
+const results = [];
+window.__results = results;
+const ok = (name, pass, detail = "") => results.push({ name, pass: Boolean(pass), detail: String(detail) });
+const section = async (name, run) => {
+  try { await run(); } catch (error) { ok(`${name}: ran`, false, String(error?.stack ?? error).slice(0, 300)); }
+};
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const random = (n, seed = 0x9e3779b9) => { const out = new Uint8Array(n); let s = seed; for (let i = 0; i < n; i++) { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; out[i] = s & 0xff; } return out; };
+
+// ── 1. LZ4 ───────────────────────────────────────────────────────────────────
+await section("lz4", () => {
+  const cases = {
+    empty: new Uint8Array(0),
+    short: Uint8Array.from([1, 2, 3, 4, 5]),
+    zeros: new Uint8Array(20736),
+    noise: random(20736),
+    runs: Uint8Array.from({ length: 20736 }, (_, i) => (Math.floor(i / 144) % 3) * 0x55),
+    ramp: Uint8Array.from({ length: 4096 }, (_, i) => i & 0xff)
+  };
+  const wrong = [];
+  for (const [name, bytes] of Object.entries(cases)) {
+    const packed = lz4Compress(bytes);
+    if (!same(lz4Decompress(packed, bytes.length), bytes)) wrong.push(`${name}: does not come back`);
+    if (lz4Size(bytes) !== packed.length) wrong.push(`${name}: lz4Size says ${lz4Size(bytes)}, compress made ${packed.length}`);
+  }
+  ok("lz4: what is compressed comes back, and lz4Size agrees with lz4Compress", wrong.length === 0, wrong.join("; "));
+  ok("lz4: an empty tile is a few dozen bytes", lz4Size(cases.zeros) < 120, `${lz4Size(cases.zeros)} B`);
+  ok("lz4: noise does not compress", lz4Size(cases.noise) >= cases.noise.length, `${lz4Size(cases.noise)} B`);
+});
+
+// ── 2. Hints for the compressor ──────────────────────────────────────────────
+await section("hints", () => {
+  const layout = regions("t", [region(0, 0, 288, 96)]);
+  const tile = (hints, draw) => {
+    const f = new GlyphFrame({ tileLayout: layout, hints });
+    f.raster.clear(0);
+    draw(f.raster);
+    const t = f.toFrame().tiles[0];
+    const out = { pixels: Uint8Array.from(t.pixels), size: lz4Size(t.pixels) };
+    f.dispose();
+    return out;
+  };
+  const digits = (g) => matrixText(g, "12:45", 144, 20, { cell: 8, align: "center" });
+  const plain = tile(false, digits), hinted = tile(true, digits);
+  ok("hints: flat art crosses at well under half the size", hinted.size < plain.size * 0.5, `${plain.size} B → ${hinted.size} B`);
+
+  // What a hint is: one pixel a row, one level down, and nothing else.
+  let rowsTouched = 0, worst = 0, levels = 0;
+  for (let row = 0; row < 96; row++) {
+    let changed = 0;
+    for (let i = 0; i < 144; i++) {
+      const a = plain.pixels[row * 144 + i], b = hinted.pixels[row * 144 + i];
+      if (a === b) continue;
+      for (const shift of [4, 0]) {
+        const pa = (a >> shift) & 15, pb = (b >> shift) & 15;
+        if (pa !== pb) { changed++; levels = Math.max(levels, Math.abs(pa - pb)); if (pb > pa) levels = 99; }
+      }
+    }
+    if (changed > 0) rowsTouched++;
+    worst = Math.max(worst, changed);
+  }
+  ok("hints: at most one pixel a row, lowered by one level", rowsTouched > 0 && worst === 1 && levels === 1, `${rowsTouched} rows, ${worst} px a row, ${levels} levels`);
+
+  const ring = (g) => g.arc(144, 48, 40, 0, Math.PI * 1.5, { stroke: 15, width: 8 });
+  const softPlain = tile(false, ring), softHinted = tile(true, ring);
+  ok("hints: anti-aliased art is not made larger", softHinted.size <= softPlain.size + 8, `${softPlain.size} B → ${softHinted.size} B`);
+
+  const blank = new Uint8Array(144 * 96);
+  ok("hints: an empty tile is left alone", hintGray4(blank, 288, 96) === 0 && blank.every((v) => v === 0));
+});
+
+// ── 3. What an update costs ──────────────────────────────────────────────────
+await section("costs", () => {
+  const g2 = LINKS.g2;
+  const near = (a, b, within = 0.01) => Math.abs(a - b) <= within;
+  ok("cost: an image is 150 ms, plus its pixels, plus its bytes at 7 KB/s",
+     near(imageCost(g2, 0, 0), 150) && near(imageCost(g2, 7000, 0), 1150) && near(imageCost(g2, 0, 41472), 150 + 41472 * 0.0007),
+     `${imageCost(g2, 0, 0)}, ${imageCost(g2, 7000, 0)}, ${imageCost(g2, 0, 41472).toFixed(2)}`);
+  ok("cost: a text update is 60 ms, plus the redrawing of its container: 65 ms for one the size of the screen",
+     near(textCost(g2, 0), 60) && near(textCost(g2, 300 * 27), 63.24) && near(textCost(g2, 576 * 288), 126.4, 1), `${textCost(g2, 300 * 27)}, ${textCost(g2, 576 * 288)}`);
+  ok("cost: a page is 120 ms", near(pageCost(g2), 120));
+  ok("cost: a link that costs nothing costs nothing", imageCost(LINKS.none, 5000, 41472) === 0 && textCost(LINKS.none, 900) === 0);
+  ok("cost: text is counted in bytes, and a block character is three", utf8Length("abc") === 3 && utf8Length("█") === 3 && utf8Length("é") === 2);
+
+  // The estimator starts from the profile and follows the link it is on.
+  const estimator = new LinkEstimator(g2);
+  const before = estimator.predict(400);
+  for (let i = 0; i < 12; i++) { estimator.observe(300, 420); estimator.observe(1500, 760); }
+  const after = estimator.predict(400);
+  ok("estimator: starts at the profile and learns a slower link",
+     Math.abs(before - (150 + 14 + 400 / 7)) < 15 && after > before * 1.5 && after < 760, `${before.toFixed(0)} ms → ${after.toFixed(0)} ms`);
+});
+
+// ── 4. The rules the glasses enforce ─────────────────────────────────────────
+await section("rules", async () => {
+  const text = (id, extra = {}) => ({ containerID: id, containerName: `t${id}`, xPosition: 0, yPosition: 0, width: 576, height: 288, content: " ", isEventCapture: 0, ...extra });
+  const image = (id, w = 100, h = 60) => ({ containerID: id, containerName: `i${id}`, xPosition: 0, yPosition: 0, width: w, height: h });
+  const tryPage = async (page) => {
+    const glasses = new SimulatedGlasses({ link: LINKS.none });
+    const result = await glasses.bridge.createStartUpPageContainer(page);
+    return { result: Number(result), why: glasses.violations[0] ?? "" };
+  };
+  const events = text(1, { isEventCapture: 1 });
+  const good = await tryPage({ containerTotalNum: 3, textObject: [events, text(2)], imageObject: [image(10)] });
+  ok("rules: a page inside the limits is accepted", good.result === 0, good.why);
+  const many = await tryPage({ containerTotalNum: 6, textObject: [events], imageObject: [10, 11, 12, 13, 14].map((id) => image(id)) });
+  ok("rules: a fifth image container is refused", many.result !== 0 && /image containers/.test(many.why), many.why);
+  const big = await tryPage({ containerTotalNum: 2, textObject: [events], imageObject: [image(10, 300, 150)] });
+  ok("rules: an image larger than 288×144 is refused", big.result !== 0 && /largest/.test(big.why), big.why);
+  const deaf = await tryPage({ containerTotalNum: 2, textObject: [text(1), text(2)] });
+  ok("rules: a page nothing listens on is refused", deaf.result !== 0 && /capture input/.test(deaf.why), deaf.why);
+  const wordy = await tryPage({ containerTotalNum: 2, textObject: [events, text(2, { content: "x".repeat(1001) })] });
+  ok("rules: more than 1000 characters in a container is refused", wordy.result !== 0 && /1000/.test(wordy.why), wordy.why);
+  const boxed = await tryPage({ containerTotalNum: 2, textObject: [events, text(2, { borderWidth: 6 })] });
+  ok("rules: a border the glasses cannot draw is refused", boxed.result !== 0 && /border/.test(boxed.why), boxed.why);
+
+  ok("rules: Glyph's own validator agrees about text slots",
+     validateLayout({ ...TILE_NONE, texts: Array.from({ length: 8 }, (_, i) => textSlot(`s${i}`, 0, i * 30, 200)) }).some((p) => /text slots/.test(p)) &&
+     validateLayout({ ...TILE_NONE, texts: [textSlot("a", 0, 0, 200), textSlot("a", 0, 40, 200)] }).some((p) => /reuses the name/.test(p)));
+});
+
+// ── 5. Text the glasses draw ─────────────────────────────────────────────────
+await section("native text", () => {
+  ok("native: the font has what an interface is built from, and says what it lacks",
+     [..."Aa0 éñüß←↑→↓█▁▇▏▉─│●○◐▲▶★°"].every(nativeSupports) && nativeSupports(NATIVE_BLANK) && nativeMissing("OK ✓ µ") === "✓µ", nativeMissing("OK ✓ µ"));
+  ok("native: a block character is one cell, and so is the blank", nativeWidth("█") === NATIVE_CELL && nativeWidth(NATIVE_BLANK) === NATIVE_CELL && nativeWidth("████") === 4 * NATIVE_CELL);
+
+  const para = "The quick brown fox jumps over the lazy dog, twice, and then once more for luck.";
+  const lines = nativeWrap(para, 200);
+  ok("native: wrapped lines fit the width, and nothing is lost",
+     lines.length > 2 && lines.every((line) => nativeWidth(line) <= 200) && lines.join("").replace(/\s+/g, "") === para.replace(/\s+/g, ""),
+     lines.map((line) => nativeWidth(line)).join(","));
+  ok("native: a word wider than the line is broken, not dropped", nativeWrap("Donaudampfschifffahrtsgesellschaft", 120).length > 1);
+
+  const centred = nativeAlign("Ready", 340, "center"), right = nativeAlign("Ready", 340, "right");
+  const lead = (s) => nativeWidth(s) - nativeWidth("Ready");
+  ok("native: centring and right-setting land within a space of the mark",
+     Math.abs(lead(centred) - (340 - nativeWidth("Ready")) / 2) <= 7 && Math.abs(lead(right) - (340 - nativeWidth("Ready"))) <= 7 && nativeWidth(right) <= 340,
+     `${lead(centred)} ${lead(right)}`);
+
+  const slot = textSlot("s", 24, 40, 200, 2);
+  ok("native: a slot is as tall as its lines", slot.height === 54 && textSlot("b", 0, 0, 200, 1, { border: 1, padding: 4 }).height === 27 + 10);
+  ok("native: the lint catches a line that will not fit, too many lines, and a character the font lacks",
+     nativeProblems("Fine", slot).length === 0 && nativeProblems("one\ntwo\nthree", slot).length > 0 &&
+     nativeProblems("Done ✓", slot).length > 0 && nativeProblems("█".repeat(11), textSlot("w", 0, 0, 200)).length > 0);
+
+  ok("native: a bar is as long as it is asked to be, and fills in eighths",
+     nativeWidth(nativeBar(0.5, 10)) === 200 && nativeBar(0, 4) === "────" && nativeBar(1, 4) === "████" && nativeBar(1 / 32, 4) === "▏───" && nativeBar(0.5, 3, { track: "" }) === "█▌",
+     nativeBar(1 / 32, 4));
+  ok("native: a row of columns, and of dots", nativeSpark([0, 0.5, 1], { max: 1 }) === "▁▄█" && nativeDots(2, 5) === "●●○○○", nativeSpark([0, 0.5, 1], { max: 1 }));
+  ok("native: tabs and columns start where they are told, to within a space",
+     Math.abs(nativeWidth(nativeTab("Move", 64)) - 64) <= 7 && Math.abs(nativeWidth(nativeColumns([[0, "a"], [120, ""]])) - 120) <= 7);
+
+  // Motion made of text.
+  ok("native: a fade is the five levels of brightness", nativeFade("x", 0)[0] === "" && [0.1, 0.3, 0.5, 0.7, 1].map((t) => nativeFade("x", t)[1]).join("") === "01234");
+  ok("native: a reveal uncovers from the start", nativeReveal("Hello there", 0) === "" && nativeReveal("Hello there", 0.5) === "Hello" && nativeReveal("Hello there", 1) === "Hello there");
+  const slides = [0, 0.25, 0.5, 0.75, 1].map((t) => nativeWidth(nativeSlide("Title", t, 60)) - nativeWidth("Title"));
+  ok("native: a slide closes up to nothing", slides[0] >= 50 && slides[0] <= 64 && slides.every((w, i) => i === 0 || w <= slides[i - 1]) && slides[4] === 0, slides.join(","));
+  ok("native: a count runs between two values", nativeCount(0, 100, 0) === "0" && nativeCount(0, 100, 0.5) === "50" && nativeCount(0, 1, 0.5, 1) === "0.5");
+  const spin = measureMotion(() => { window.__frames = [0, 160, 320, 480, 640].map((now) => nativeSpinner(now)).join(""); nativeSpinner(1000, "ab", 300); });
+  ok("native: a spinner turns on the beat and says when the next beat is", window.__frames === "◢◣◤◥◢" && spin.wakeAt === 160 && !spin.moving, `${window.__frames} ${spin.wakeAt}`);
+
+  // Big characters.
+  const big = nativeBig("12:45").split("\n");
+  ok("big: five rows, every one the same width, made of blocks and blanks",
+     big.length === NATIVE_BIG_LINES && big.every((row) => nativeWidth(row) === nativeBigWidth("12:45")) && nativeBigWidth("12:45") === 340 &&
+     big.every((row) => [...row].every((ch) => ch === "█" || ch === NATIVE_BLANK)), big.map((row) => nativeWidth(row)).join(","));
+  ok("big: it fits the slot made for it", nativeProblems(nativeBig("00:00"), textSlot("t", 118, 64, nativeBigWidth("00:00"), NATIVE_BIG_LINES)).length === 0);
+  ok("big: the dot can be changed, and a character it does not have is a question mark",
+     nativeBig("1", { dot: "●" }).includes("●") && !nativeBig("1", { dot: "●" }).includes("█") && nativeBig("~") === nativeBig("?") && nativeBig("ok") === nativeBig("OK"));
+  const steps = [0, 0.2, 0.4, 0.6, 0.8, 1].map((t) => nativeBigRoll("00:20", "00:30", t));
+  const column = (text, from, to) => text.split("\n").map((row) => [...row].slice(from, to).join("")).join("\n");
+  ok("big: a roll starts on one value and ends on the other, and only what differs moves",
+     steps[0] === nativeBig("00:20") && steps[5] === nativeBig("00:30") && new Set(steps).size === 6 &&
+     steps.every((s) => column(s, 0, 9) === column(steps[0], 0, 9) && column(s, 14, 17) === column(steps[0], 14, 17) && s.split("\n").length === 5));
+  ok("big: values of different shapes simply change over", nativeBigRoll("9", "10", 0.3) === nativeBig("9") && nativeBigRoll("9", "10", 0.7) === nativeBig("10"));
+});
+
+// ── 6. What is sent, and when ────────────────────────────────────────────────
+const PICTURE = region(24, 60, 120, 80, { name: "picture" });
+const after = (report, at) => report.log.filter((update) => update.sentAt >= at);
+
+await section("scheduling", async () => {
+  // Words before pictures, and a first answer in a tenth of a second.
+  {
+    let on = false;
+    const screen = {
+      name: "Both", layout: regions("both", [PICTURE]), text: [textSlot("label", 160, 60, 300)],
+      onInput(event) { if (event.type === "tap") { on = !on; return true; } return false; },
+      render({ g, say }) { g.rect({ x: 30, y: 70, width: on ? 100 : 40, height: 40 }, { fill: 15 }); say("label", on ? "On" : "Off"); }
+    };
+    const report = await rehearse({ screens: [screen], script: [{ at: 1000, input: "tap" }], length: 2500 });
+    const sent = after(report, 1000);
+    ok("order: a touch is answered with words first, then the picture",
+       sent.length === 2 && sent[0].kind === "text" && sent[1].kind === "image", sent.map((u) => u.kind).join(","));
+    ok("order: the first answer is on the glasses in about 90 ms", report.touches[0].firstChange !== null && report.touches[0].firstChange <= 100, `${report.touches[0].firstChange} ms`);
+    ok("order: the glasses end showing what the app drew", report.mismatch === 0 && report.strayInk === 0 && report.violations.length === 0, `${report.mismatch} px differ`);
+  }
+
+  // Text that is moving keeps the link until it has arrived.
+  {
+    const fill = new Tween(0, 420, ease.linear);
+    let on = false;
+    const screen = {
+      name: "Flow", layout: regions("flow", [PICTURE]),
+      text: [textSlot("bar", 160, 60, 300), textSlot("label", 160, 100, 300), textSlot("note", 160, 140, 300)],
+      onInput(event, app) { if (event.type === "tap") { on = !on; fill.to(on ? 1 : 0, app.now); return true; } return false; },
+      render({ g, now, say }) {
+        g.rect({ x: 30, y: 70, width: on ? 100 : 40, height: 40 }, { fill: 15 });
+        say("bar", nativeBar(fill.valueAt(now), 12));
+        say("label", on ? "Filling" : "Empty");
+        say("note", on ? "One" : "Two", 2);
+      }
+    };
+    const report = await rehearse({ screens: [screen], script: [{ at: 1000, input: "tap" }], length: 3000 });
+    const sent = after(report, 1000);
+    const bars = sent.map((u, i) => (u.name === "bar" ? i : -1)).filter((i) => i >= 0);
+    const together = bars.length > 0 && bars[bars.length - 1] - bars[0] === bars.length - 1;
+    ok("flow: a bar on its way somewhere gets several frames in a row", bars.length >= 4 && together, sent.map((u) => u.name).join(" "));
+    ok("flow: and what follows it still arrives", sent.some((u) => u.kind === "image") && sent.some((u) => u.name === "label") && sent.some((u) => u.name === "note") && report.mismatch === 0, `${report.mismatch} px differ`);
+    const gaps = bars.slice(1).map((i) => sent[i].landedAt - sent[i - 1].landedAt);
+    ok("flow: its frames land a text update apart", gaps.every((gap) => gap <= 75), gaps.map((gap) => Math.round(gap)).join(","));
+  }
+
+  // Motion with no end to it is rationed; a touch during it is still answered.
+  {
+    let taps = 0;
+    const screen = {
+      name: "Ambient", layout: regions("ambient", [PICTURE]), text: [textSlot("ticker", 160, 60, 300), textSlot("taps", 160, 100, 300)],
+      onInput(event) { if (event.type === "tap") { taps++; return true; } return false; },
+      render({ g, now, say }) {
+        requestFrame("ambient");
+        g.rect({ x: 30 + (Math.floor(now / 20) % 60), y: 70, width: 20, height: 40 }, { fill: 15 });
+        say("ticker", String(Math.floor(now / 20)));
+        say("taps", `Taps ${taps}`);
+      }
+    };
+    const report = await rehearse({ screens: [screen], script: [{ at: 3000, input: "tap" }], length: 5000 });
+    const window = report.log.filter((u) => u.sentAt >= 1000 && u.sentAt < 3000);
+    const images = window.filter((u) => u.kind === "image").length / 2, texts = window.filter((u) => u.kind === "text").length / 2;
+    ok("ration: ambient pictures are held to about two a second", images >= 1 && images <= 2.5, `${images} a second`);
+    ok("ration: ambient words to twelve a second at most — fewer here, where pictures have the link half the time", texts >= 6 && texts <= 13, `${texts} a second`);
+    const answer = report.log.find((u) => u.name === "taps" && u.sentAt >= 3000);
+    ok("ration: a touch in the middle of it is answered as soon as the link is free",
+       answer !== undefined && answer.landedAt - 3000 <= 30 + 240 + 60 + 40, answer ? `${Math.round(answer.landedAt - 3000)} ms` : "never");
+  }
+
+  // A change that is announced lands on time, and nothing is painted in between.
+  {
+    let renders = 0;
+    const screen = {
+      name: "Clock", layout: TILE_NONE, text: [textSlot("time", 118, 64, nativeBigWidth("00:00"), NATIVE_BIG_LINES)],
+      render({ now, say }) {
+        renders++;
+        const seconds = Math.floor(now / 1000);
+        say("time", nativeBig(`00:${String(seconds).padStart(2, "0")}`));
+        requestFrameAt((seconds + 1) * 1000);
+      }
+    };
+    const report = await rehearse({ screens: [screen], length: 6200, fps: 60 });
+    const ticks = report.log.filter((u) => u.kind === "text");
+    const late = ticks.map((u) => u.landedAt - Math.round(u.landedAt / 1000) * 1000);
+    ok("announced: every second is sent", ticks.length === 6, `${ticks.length} ticks`);
+    ok("announced: once the cost of one is known, each lands within a frame of its second",
+       late.slice(1).every((ms) => ms >= -2 && ms <= 20) && late[0] <= 40, late.map((ms) => Math.round(ms)).join(","));
+    ok("announced: the screen is left alone in between", renders < 6 * 8, `${renders} paints in six seconds`);
+  }
+
+  // Changes announced thick and fast do not starve what is rationed.
+  {
+    const screen = {
+      name: "Busy", layout: TILE_NONE, text: [textSlot("spinner", 24, 60, 300), textSlot("meter", 24, 100, 400)],
+      render({ now, say }) {
+        requestFrame("ambient");
+        say("spinner", `${nativeSpinner(now, undefined, 150)} Loading`);       // announces a beat every 150 ms
+        say("meter", nativeBar((now % 2000) / 2000, 16));
+      }
+    };
+    const report = await rehearse({ screens: [screen], length: 4000 });
+    const window = report.log.filter((u) => u.sentAt >= 1000 && u.sentAt < 3000);
+    const beats = window.filter((u) => u.name === "spinner").length / 2, meter = window.filter((u) => u.name === "meter").length / 2;
+    ok("announced: a spinner turning every 150 ms keeps its beat", beats >= 6 && beats <= 7, `${beats} a second`);
+    ok("announced: and what is rationed beside it still moves", meter >= 2, `${meter} a second`);
+  }
+
+  // …and they do not lift the ration on pictures: a beat is not a touch.
+  {
+    const screen = {
+      name: "Sweep", layout: regions("sweep", [PICTURE]), text: [textSlot("spinner", 160, 60, 300)],
+      render({ g, now, say }) {
+        requestFrame("ambient");
+        g.rect({ x: 30 + (Math.floor(now / 20) % 60), y: 70, width: 20, height: 40 }, { fill: 15 });
+        say("spinner", `${nativeSpinner(now, undefined, 150)} Loading`);
+      }
+    };
+    const report = await rehearse({ screens: [screen], length: 5000 });
+    const window = report.log.filter((u) => u.sentAt >= 1000 && u.sentAt < 4000);
+    const images = window.filter((u) => u.kind === "image").length / 3;
+    const beats = window.filter((u) => u.name === "spinner");
+    const gaps = beats.slice(1).map((u, i) => u.landedAt - beats[i].landedAt);
+    ok("announced: an ambient picture beside a spinner is still held to its ration", images <= 2.5, `${images.toFixed(1)} pictures a second`);
+    ok("announced: and the spinner misses a beat only while a picture crosses", beats.length / 3 >= 4.5 && Math.max(...gaps) <= 460, `${(beats.length / 3).toFixed(1)} beats a second, longest gap ${Math.round(Math.max(...gaps))} ms`);
+  }
+
+  // A repaint asked for from inside a paint is not lost.
+  {
+    let done = false;
+    const screen = {
+      name: "Runs out", layout: TILE_NONE, text: [textSlot("state", 24, 60, 300), textSlot("bar", 24, 100, 300)],
+      render({ now, say, app }) {
+        if (!done && now >= 1500) { done = true; app.invalidate(); }
+        if (!done) requestFrame("ambient");
+        say("state", done ? "Done" : "Running");
+        say("bar", nativeBar(done ? 0 : 1 - now / 1500, 10));
+      }
+    };
+    const report = await rehearse({ screens: [screen], length: 3500 });
+    ok("invalidate: asked for while painting, it is still answered", report.mismatch === 0 && report.log.some((u) => u.name === "state" && u.sentAt >= 1300), `${report.mismatch} px differ`);
+  }
+
+  // A screen that gains a text slot gets a new page, with its words on it.
+  {
+    let rows = 1;
+    const screen = {
+      name: "Grows", layout: TILE_NONE,
+      get text() { return Array.from({ length: rows }, (_, i) => textSlot(`row${i}`, 24, 20 + i * 40, 400, 1, { border: 1, radius: 6, padding: 4 })); },
+      onInput(event, app) { if (event.type === "tap") { rows++; app.relayout(); return true; } return false; },
+      render({ say }) { for (let i = 0; i < rows; i++) say(`row${i}`, `Row ${i + 1}`); }
+    };
+    const report = await rehearse({ screens: [screen], script: [{ at: 1000, input: "tap" }, { at: 2000, input: "tap" }], length: 3500 });
+    ok("relayout: each new slot is one rebuilt page, and its words arrive with it",
+       report.rebuilds === 2 && report.texts === 0 && report.mismatch === 0 && report.violations.length === 0 && report.textProblems.length === 0,
+       `${report.rebuilds} pages, ${report.texts} text updates, ${report.mismatch} px differ`);
+    ok("relayout: the new page is on the glasses in under a quarter of a second", report.touches.every((t) => t.firstChange !== null && t.firstChange <= 250), report.touches.map((t) => t.firstChange).join(","));
+  }
+
+  // Nothing moving, nothing sent.
+  {
+    const screen = { name: "Still", layout: TILE_NONE, text: [textSlot("a", 24, 40, 400), textSlot("b", 24, 80, 400)], render({ say }) { say("a", "Nothing"); say("b", "moves"); } };
+    const report = await rehearse({ screens: [screen], length: 3000 });
+    ok("idle: a page of words arrives whole, in one call, and then the link is silent",
+       report.log.length === 1 && report.log[0].kind === "page" && report.mismatch === 0, report.log.map((u) => u.kind).join(","));
+  }
+});
+
+// ── 6b. What the glasses move themselves ─────────────────────────────────────
+await section("native motion", async () => {
+  const tap = (at) => ({ at, input: "tap" }), down = (at) => ({ at, input: "scroll-down" }), up = (at) => ({ at, input: "scroll-up" });
+  const rows = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"];
+  const ten = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}`).join("\n");
+
+  // The rules a page with one of them has to keep.
+  const problems = (layout) => validateLayout({ ...TILE_NONE, ...layout });
+  ok("native: one slot on a page may scroll",
+     problems({ texts: [textSlot("a", 0, 0, 300, 3, { scroll: true }), textSlot("b", 0, 100, 300, 3, { scroll: true })] }).some((p) => /scroll/.test(p)) &&
+     problems({ texts: [textSlot("a", 0, 0, 300, 3, { scroll: true }), textSlot("b", 0, 100, 300, 3)] }).length === 0);
+  ok("native: a list and a scrolling slot cannot share a page: one container takes its input",
+     problems({ list: listSlot("l", 0, 0, 200, 3, rows), texts: [textSlot("a", 300, 0, 200, 3, { scroll: true })] }).some((p) => /input/.test(p)));
+  ok("native: a list holds 1 to 20 rows of 1 to 64 characters",
+     problems({ list: listSlot("l", 0, 0, 200, 3, []) }).some((p) => /rows/.test(p)) &&
+     problems({ list: listSlot("l", 0, 0, 200, 3, Array.from({ length: 21 }, (_, i) => `r${i}`)) }).some((p) => /rows/.test(p)) &&
+     problems({ list: listSlot("l", 0, 0, 200, 3, ["x".repeat(65)]) }).some((p) => /characters/.test(p)) &&
+     problems({ list: listSlot("l", 0, 0, 200, 3, rows) }).length === 0);
+  ok("native: listSlot is as tall as its rows, box and padding included",
+     listSlot("l", 0, 0, 200, 5, rows).height === 200 && listSlot("l", 0, 0, 200, 5, rows, { border: 1, padding: 4 }).height === 210);
+
+  // How the glasses scroll, as measured in the official simulator.
+  // Each of these is a walk made in the official simulator: the moves, and how far the list stood scrolled after each.
+  const walk = (list, moves) => { let focus = 0, scroll = 0; return [...moves].map((move) => {
+    focus = Math.min(list.items.length - 1, Math.max(0, focus + (move === "d" ? 1 : -1)));
+    scroll = nativeListScroll(list, focus, scroll);
+    return scroll;
+  }); };
+  const many = Array.from({ length: 10 }, (_, i) => `Row ${i}`);
+  ok("native: a list is scrolled to keep the rows either side of the focus in view, by whole rows and no further than it must be",
+     same(walk(listSlot("l", 40, 30, 240, 5, many), "dddddduuuudddddddduuuuuuu"),
+          [0, 0, 0, 40, 80, 120, 120, 120, 80, 40, 40, 40, 80, 120, 160, 200, 200, 200, 200, 200, 200, 160, 120, 80, 40]) &&
+     same(walk({ ...listSlot("l", 40, 30, 240, 3, many.slice(0, 6)), height: 130 }, "ddddduuuuu"), [0, 40, 80, 110, 110, 110, 80, 40, 0, 0]) &&
+     same(walk({ ...listSlot("l", 40, 30, 240, 5, many.slice(0, 8)), height: 200, padding: 5 }, "ddddddduuuuuuu"), [0, 0, 40, 80, 120, 130, 130, 130, 130, 120, 80, 40, 0, 0]),
+     walk(listSlot("l", 40, 30, 240, 5, many), "dddddduuuudddddddduuuuuuu").join(","));
+  const four = textSlot("page", 40, 30, 300, 4, { scroll: true });
+  ok("native: a text scrolls as far as it overflows, a line at a time",
+     nativeScrollRange(ten, four) === 6 * 27 && nativeScrollRange("one\ntwo", four) === 0 && NATIVE_SCROLL.step === 27 &&
+     nativeScrollRange(ten, textSlot("page", 40, 30, 300, 4, { scroll: true, border: 2, padding: 8 })) === 6 * 27);
+  const long = "The quick brown fox jumps over the lazy dog and keeps on running until the line has to break somewhere. ".repeat(3);
+  ok("native: words said in a scrolling slot are broken short of its scroll mark",
+     nativeWrap(nativeScrollText(long, four), 300).every((line) => nativeWidth(line) <= 300 - NATIVE_SCROLL.inset - 2) &&
+     nativeScrollText(long, textSlot("p", 0, 0, 300, 4, { scroll: true, padding: 14 })) === long,
+     Math.max(...nativeWrap(nativeScrollText(long, four), 300).map(nativeWidth)));
+  ok("native: more lines than fit is a problem in a slot that cannot scroll, and the point of one that can",
+     nativeProblems(ten, textSlot("p", 0, 0, 300, 4)).some((p) => /lines/.test(p)) && nativeProblems(ten, four).length === 0);
+
+  // The page that is built, and who takes its input.
+  const capture = async (screen) => {
+    const glasses = new SimulatedGlasses({ link: LINKS.none });
+    const app = new GlyphApp({ screens: [screen] });
+    app.start(); app.stop();
+    const runtime = await app.connect({ bridge: glasses.bridge, link: LINKS.none, imageFormat: "gray4" });
+    const taking = glasses.containers.filter((c) => c.capture).map((c) => `${c.kind}:${c.name}`).join(",");
+    const all = glasses.containers.length;
+    await runtime.stop(); app.dispose();
+    return { taking, all, violations: glasses.violations };
+  };
+  const plain = await capture({ name: "p", layout: TILE_NONE, text: [textSlot("a", 0, 0, 300)], render({ say }) { say("a", "x"); } });
+  const listed = await capture({ name: "l", layout: TILE_NONE, list: listSlot("rows", 0, 0, 200, 3, rows), text: [textSlot("a", 300, 0, 200)], render({ say }) { say("a", "x"); } });
+  const scrolled = await capture({ name: "s", layout: TILE_NONE, text: [textSlot("a", 0, 0, 300), textSlot("page", 0, 40, 300, 4, { scroll: true })], render({ say }) { say("a", "x"); say("page", ten); } });
+  ok("native: input goes to the list, or to the slot that scrolls, or else to Glyph's own layer — and to one only",
+     plain.taking === "text:events" && plain.all === 2 && listed.taking === "list:rows" && listed.all === 2 && scrolled.taking === "text:page" && scrolled.all === 2 &&
+     [plain, listed, scrolled].every((r) => r.violations.length === 0),
+     `${plain.taking} / ${listed.taking} / ${scrolled.taking}; ${[plain, listed, scrolled].flatMap((r) => r.violations)[0] ?? ""}`);
+
+  // A list: the glasses move the focus, and the app hears only the tap.
+  {
+    const heard = [];
+    const screen = {
+      name: "List", layout: TILE_NONE, list: listSlot("rows", 24, 44, 200, 5, rows), text: [textSlot("said", 260, 44, 280)],
+      onInput(event) { heard.push(event.type === "select" ? `select ${event.index}` : event.type); return true; },
+      render({ say }) { say("said", heard.length ? heard[heard.length - 1] : "nothing yet"); }
+    };
+    const report = await rehearse({ screens: [screen], script: [tap(500), down(1000), down(1200), down(1400), up(1600), tap(2000), ...[2400, 2500, 2600, 2700, 2800, 2900, 3000, 3100].map(down), tap(3500), up(4000)], length: 5000 });
+    const swipes = report.touches.filter((t) => t.input !== "tap");
+    ok("list: a swipe is answered on the glasses, at once, and nothing crosses the link",
+       swipes.slice(0, 4).every((t) => t.firstChange === 0 && t.settled === 0 && t.texts === 0 && t.updates === 0 && t.rebuilds === 0),
+       swipes.slice(0, 4).map((t) => `${t.firstChange}/${t.settled}/${t.texts}`).join(" "));
+    ok("list: the app hears nothing of the swipes — only the taps, each with the row that was in focus",
+       heard.join("|") === "select 0|select 2|select 7", heard.join("|"));
+    ok("list: a swipe past the last row does nothing at all", swipes[11].firstChange === null && report.log.filter((u) => u.kind === "native").length === 10, `${swipes[11].firstChange}, ${report.log.filter((u) => u.kind === "native").length} moves`);
+    ok("list: what the app draws of it and what the glasses show agree, and no rule is broken",
+       report.mismatch === 0 && report.violations.length === 0 && report.textProblems.length === 0 && report.rebuilds === 0, `${report.mismatch} px differ; ${report.violations[0] ?? ""}`);
+  }
+
+  // A slot that scrolls: the glasses move the text, and the app hears the swipe that has nowhere to go.
+  {
+    const heard = [];
+    let page = 0;
+    const screen = {
+      name: "Text", layout: TILE_NONE, text: [textSlot("page", 24, 20, 400, 4, { scroll: true }), textSlot("foot", 24, 200, 400)],
+      onInput(event) { heard.push(event.type); if (event.type === "scroll-down") page++; return true; },
+      render({ say }) { say("page", page === 0 ? ten : `Second page\n${ten}`); say("foot", `page ${page + 1}`); }
+    };
+    // Six swipes take it to the end; the seventh is the app's. Then one more, made before the new words have landed.
+    const report = await rehearse({ screens: [screen], script: [up(400), ...[800, 1000, 1200, 1400, 1600, 1800].map(down), down(2400), down(2450), down(3000), up(3300), up(3600)], length: 5000 });
+    const t = report.touches;
+    ok("scroll: six lines over, six swipes move it on the glasses and send nothing",
+       t.slice(1, 7).every((touch) => touch.firstChange === 0 && touch.texts === 0), t.slice(1, 7).map((touch) => touch.firstChange).join(","));
+    ok("scroll: the app hears only the swipes that had nowhere to go — above the top, past the end",
+       heard.join("|") === "scroll-up|scroll-down|scroll-up", heard.join("|"));
+    ok("scroll: a second swipe past the end, made before the new words land, is not taken for one past theirs",
+       page === 1 && report.log.filter((u) => u.kind === "text").length === 2, `page ${page + 1}, ${report.log.filter((u) => u.kind === "text").length} text updates`);
+    ok("scroll: new words start from the top, and the app's picture of it agrees with the glasses",
+       report.mismatch === 0 && report.violations.length === 0 && report.textProblems.length === 0, `${report.mismatch} px differ`);
+  }
+
+  // The mark, and new words resetting it, on the simulated glasses themselves.
+  {
+    const glasses = new SimulatedGlasses({ link: LINKS.none, manual: true, clock: () => 0, paintText: nativeTextPainter(null) });
+    const created = glasses.bridge.createStartUpPageContainer({ containerTotalNum: 1, textObject: [
+      { containerID: 1, containerName: "page", xPosition: 40, yPosition: 30, width: 300, height: 135, content: Array.from({ length: 8 }, (_, i) => `L${i}`).join("\n"), isEventCapture: 1, textColor: 4 }
+    ] });
+    glasses.advance(0); await created;
+    const mark = () => { const ys = []; for (let y = 30; y < 165; y++) if (glasses.levels[y * 576 + 331] === NATIVE_SCROLL.level) ys.push(y); return ys.length ? [ys[0], ys[ys.length - 1]] : null; };
+    const top = mark();
+    const kept = [glasses.input("scroll-down"), glasses.input("scroll-down"), glasses.input("scroll-down")];
+    const end = mark();
+    const past = glasses.input("scroll-down");
+    ok("scroll: the glasses draw their mark where the official simulator draws it, and move it",
+       top && end && Math.abs(top[0] - 36) <= 1 && Math.abs(top[1] - 111) <= 1 && Math.abs(end[0] - 83) <= 1 && Math.abs(end[1] - 158) <= 1, `${top} → ${end}`);
+    ok("scroll: input() says whether the app will hear of a touch", same(kept, [false, false, false]) && past === true && glasses.native.scroll === 81);
+    const updated = glasses.bridge.textContainerUpgrade({ containerID: 1, containerName: "page", content: Array.from({ length: 8 }, (_, i) => `M${i}`).join("\n") });
+    glasses.advance(0); await updated;
+    ok("scroll: an update of the text starts it again from the top", glasses.native.scroll === 0);
+  }
+
+  // With no glasses, the app plays their part, so a preview behaves as the glasses will.
+  {
+    const heard = [];
+    const app = new GlyphApp({ screens: [
+      { name: "List", layout: TILE_NONE, list: listSlot("rows", 24, 44, 200, 3, rows), onInput(event) { heard.push(event.type === "select" ? `select ${event.index}` : event.type); return true; }, render() {} },
+      { name: "Text", layout: TILE_NONE, text: [textSlot("page", 24, 20, 400, 4, { scroll: true })], onInput(event) { heard.push(event.type); return true; }, render({ say }) { say("page", ten); } }
+    ], clock: () => 0 });
+    app.start(); app.stop();
+    for (const type of ["scroll-up", "scroll-down", "scroll-down", "tap"]) app.handleInput({ type });
+    const focus = app.nativeState.focus;
+    app.goto("Text"); app.paint();
+    for (let i = 0; i < 8; i++) app.handleInput({ type: "scroll-down" });
+    const scroll = app.nativeState.scroll;
+    app.handleInput({ type: "scroll-up" });
+    ok("preview: without glasses the app moves the focus and the text itself, and passes on what the glasses would",
+       focus === 2 && scroll === 162 && app.nativeState.scroll === 135 && heard.join("|") === "select 2|scroll-down|scroll-down", `${focus} ${scroll} ${heard.join("|")}`);
+    app.dispose();
+  }
+
+  // The examples that are built on them.
+  {
+    const report = await rehearse({ screens: menu(), script: [down(600), down(800), down(1000), tap(1500), up(2400), tap(2900)], length: 4500 });
+    ok("example menu: moving through the list sends nothing; opening a row is words, on a page that is not rebuilt",
+       report.touches.filter((t) => t.input !== "tap").every((t) => t.firstChange === 0 && t.texts === 0) &&
+       report.touches.filter((t) => t.input === "tap").every((t) => t.texts >= 1 && t.firstChange <= 100) && report.rebuilds === 0 && report.mismatch === 0,
+       report.touches.map((t) => `${t.input}:${t.firstChange}`).join(" "));
+  }
+
+  // Sent as fast as the link takes it: the same flow, on a link that answers in half the time.
+  {
+    const flow = () => {
+      const bar = new Tween(0, 600, ease.linear);
+      return { name: "Bar", layout: TILE_NONE, text: [textSlot("bar", 24, 60, 400)],
+        onInput(event, app) { bar.to(1, app.now); return true; },
+        render({ now, say }) { say("bar", nativeBar(bar.valueAt(now), 16)); } };
+    };
+    const rate = async (link) => {
+      const report = await rehearse({ screens: [flow()], script: [tap(500)], length: 2500, link, fps: 60 });
+      return report.log.filter((u) => u.kind === "text" && u.sentAt >= 500 && u.landedAt <= 1200).length / 0.6;
+    };
+    const measured = await rate(LINKS.g2), quicker = await rate({ ...LINKS.g2, textMs: 33, inputMs: 15 });
+    ok("rate: words in motion are sent as fast as the link acknowledges them — 16 a second as measured, 25 and more where a text update takes 33 ms",
+       measured >= 14 && measured <= 17 && quicker >= 25, `${measured.toFixed(1)} and ${quicker.toFixed(1)} a second`);
+  }
+});
+
+// ── 7. The demos, each held to a budget on the measured link ─────────────────
+await section("demos", async () => {
+  let font = null;
+  try { font = await loadFontSet("/fonts/inter.json", "/fonts/g2-native.json"); } catch { /* not built: the host's fonts will do */ }
+  const lines = [];
+  for (const demo of demos) {
+    const report = await rehearse({ screens: demo.create(), script: demo.script, length: demo.length, app: { font } });
+    const firsts = report.touches.map((t) => t.firstChange).filter((ms) => ms !== null);
+    const done = report.touches.map((t) => t.settled).filter((ms) => ms !== null);
+    const mean = firsts.reduce((a, b) => a + b, 0) / Math.max(1, firsts.length);
+    const worst = Math.max(0, ...firsts), slowest = Math.max(0, ...done);
+    lines.push(`${demo.id} ${Math.round(mean)}/${Math.round(worst)}/${Math.round(slowest)}`);
+    ok(`demo ${demo.id}: everything it draws reaches the glasses, and nothing breaks a rule`,
+       report.strayInk === 0 && report.mismatch === 0 && report.violations.length === 0 && report.textProblems.length === 0,
+       `stray ${report.strayInk}, differ ${report.mismatch}, ${[...report.violations, ...report.textProblems].slice(0, 2).join("; ")}`);
+    ok(`demo ${demo.id}: a touch shows on the glasses in 150 ms on average, 320 at worst`, firsts.length > 0 && mean <= 150 && worst <= 320, `${Math.round(mean)} mean, ${Math.round(worst)} worst`);
+    ok(`demo ${demo.id}: what a touch causes is complete within a second and a half`, slowest <= 1500, `${Math.round(slowest)} ms`);
+    ok(`demo ${demo.id}: its first screen starts arriving within 200 ms of launch`, report.launch.firstChange !== null && report.launch.firstChange <= 200, `${report.launch.firstChange} ms`);
+  }
+  window.__budgets = lines.join(", ");
+
+  // And on a bad day nothing falls apart: slower, but whole.
+  const home = demos.find((d) => d.id === "home");
+  const slow = await rehearse({ screens: home.create(), script: home.script, length: home.length, link: LINKS.slow, app: { font } });
+  ok("demo home, on the slow link: slower, and still whole", slow.strayInk === 0 && slow.mismatch === 0 && slow.violations.length === 0, `differ ${slow.mismatch}`);
+});
+
+// ── 8. The examples people will copy ─────────────────────────────────────────
+await section("examples", async () => {
+  let font = null;
+  try { font = await loadFontSet("/fonts/inter.json", "/fonts/g2-native.json"); } catch { /* the host's fonts will do */ }
+  const tap = (at) => ({ at, input: "tap" }), down = (at) => ({ at, input: "scroll-down" }), up = (at) => ({ at, input: "scroll-up" }), back = (at) => ({ at, input: "double-tap" });
+  const EXAMPLES = [
+    // name, screens, script, does it end at rest?
+    ["hello", hello, [tap(800), tap(1600)], true],
+    ["clock", clock, [], false],
+    ["counter", counter, [tap(800), down(1700), up(2600), tap(3500), back(4400)], true],
+    ["menu", menu, [down(800), down(1100), tap(1800), up(2800), tap(3400), ...[4000, 4300, 4600, 4900].map(down), tap(5500)], true],
+    ["reader", reader, [...[800, 1100, 1400, 1700].map(down), down(2300), down(3300), up(3900), up(4500)], true],
+    ["gauge", gauge, [down(800), down(2400), up(4000)], true]
+  ];
+  for (const [name, make, script, rests] of EXAMPLES) {
+    const report = await rehearse({ screens: make(), script, length: (script.length ? script[script.length - 1].at : 3000) + 2500, app: { font } });
+    const problems = [...report.violations, ...report.textProblems];
+    ok(`example ${name}: runs on the glasses without breaking a rule or losing anything it draws`,
+       problems.length === 0 && report.strayInk === 0 && (!rests || report.mismatch === 0),
+       `stray ${report.strayInk}, differ ${report.mismatch}, ${problems.slice(0, 2).join("; ")}`);
+    const firsts = report.touches.map((t) => t.firstChange);
+    ok(`example ${name}: every touch is answered, within a quarter of a second`,
+       firsts.every((ms) => ms !== null && ms <= 250), firsts.map((ms) => (ms === null ? "nothing" : Math.round(ms))).join(","));
+  }
+});
+
+window.__done = true;
+</script></body></html>

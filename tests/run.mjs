@@ -69,6 +69,28 @@ try {
       detail: previewErrors[0] ?? `on "${demo.screen}"`
     });
     await preview.close();
+
+    // `launch()` is how everyone else's app starts: an example, in a browser,
+    // beside simulated glasses, with a key press that reaches them.
+    const example = await browser.newPage();
+    const exampleErrors = [];
+    example.on("pageerror", (error) => exampleErrors.push(String(error)));
+    await example.goto("http://localhost:5199/examples/?example=counter");
+    await example.waitForSelector(".glyph-launch canvas", { timeout: 15000 }).catch(() => undefined);
+    await example.waitForFunction("/texts/.test(document.querySelector('.glyph-totals')?.textContent ?? '')", null, { timeout: 15000 }).catch(() => undefined);
+    await example.keyboard.press("Enter");
+    await example.waitForFunction("/complete/.test(document.querySelector('.glyph-touch')?.textContent ?? '')", null, { timeout: 15000 }).catch(() => undefined);
+    const launched = await example.evaluate(`({
+      touch: document.querySelector(".glyph-touch")?.textContent ?? "",
+      totals: document.querySelector(".glyph-totals")?.textContent ?? "",
+      problem: document.querySelector(".glyph-problem")?.textContent ?? ""
+    })`);
+    results.push({
+      name: "launch() shows an app beside simulated glasses, and a key press reaches them",
+      pass: /touch → glasses \d+ ms · complete/.test(launched.touch) && launched.problem === "" && exampleErrors.length === 0,
+      detail: exampleErrors[0] ?? launched.problem ?? launched.touch
+    });
+    await example.close();
   }
 
   let failed = 0;

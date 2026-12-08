@@ -2,7 +2,7 @@
 
 Generated from the source by `npm run catalog` — do not edit by hand.
 
-**134 components** and **279 icons**. Every one is imported from `@gabrielevierti/glyph`, takes the raster as its first argument, and draws in both surface styles. Each is shown on a reference screen in the preview (`npm run dev`).
+**136 components** and **279 icons**. Every one is imported from `@gabrielevierti/glyph`, takes the raster as its first argument, and draws in both surface styles. Each is shown on a reference screen in the preview (`npm run dev`).
 
 A trailing `?` marks an optional parameter. `g` is a `GlyphRaster`; `r` and `box` are rects; `cx`, `cy` are a centre. Options and their types are in the source and in your editor's hover.
 
@@ -71,6 +71,8 @@ Moving scales, aiming marks, scopes and meters — the shapes a see-through disp
 | `headingTape(g, r, heading, opts?)` | A compass as a strip: the scale slides, the pointer stays put. |
 | `levelMeter(g, r, level, opts?)` | Segmented level meter — audio level, signal, throttle. |
 | `linearGauge(g, r, value, opts?)` | A horizontal scale with a pointer riding above it. |
+| `matrixText(g, text, x, y, opts?)` | Big figures out of square dots: a clock, a temperature, a count. |
+| `matrixWidth(text, cell?)` | How wide `matrixText` will draw `text`, in pixels. |
 | `pitchLadder(g, r, pitch, roll, opts?)` | Pitch ladder: the horizon and its rungs, rotated by roll, behind a fixed aircraft symbol. |
 | `radarScope(g, cx, cy, radius, opts?)` | Range rings, bearing ticks and contacts around your own position. |
 | `reticle(g, cx, cy, size?, opts?)` | An aiming mark. |

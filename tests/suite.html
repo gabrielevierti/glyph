@@ -19,7 +19,7 @@ const results = [];
 window.__results = results;   // visible to the runner even if the suite dies midway
 const ok = (name, pass, detail = "") => results.push({ name, pass, detail });
 const ctx = (frame, now, index = 0) => ({
-  g: frame.raster, now, age: now, screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE,
+  g: frame.raster, now, age: now, screen: { x: 0, y: 0, ...SCREEN }, safe: SAFE, say: () => {},
   app: { screens, screenIndex: index, frame, transportStats: null, lastDirtyTiles: 0 }
 });
 
@@ -46,7 +46,7 @@ for (const [name, layout] of Object.entries(TILE_LAYOUTS)) {
     id: 10 + i, name: `t${i}`, x: (i % 3) * 192, y: Math.floor(i / 3) * 96, width: 192, height: 96, zOrder: i + 1
   })) };
   const problems = validateLayout(tooMany);
-  ok("over-limit layout rejected", problems.some((p) => p.includes("hardware limit")), problems[0] ?? "");
+  ok("over-limit layout rejected", problems.some((p) => p.includes("container limit")), problems[0] ?? "");
 }
 
 // 3. Identical renders produce identical tile hashes (diffing is sound).
@@ -85,13 +85,16 @@ for (const [name, layout] of Object.entries(TILE_LAYOUTS)) {
      bad([{ id: 1, name: "x", x: 400, y: 200, width: 288, height: 144, zOrder: 1 }]));
   ok("odd tile width rejected",
      bad([{ id: 1, name: "x", x: 0, y: 0, width: 191, height: 288, zOrder: 1 }]));
-  ok("gappy layout rejected",
-     bad([{ id: 1, name: "x", x: 0, y: 0, width: 288, height: 144, zOrder: 1 }]));
-  ok("overlapping layout rejected",
-     bad([
-       { id: 1, name: "a", x: 0, y: 0, width: 576, height: 288, zOrder: 1 },
-       { id: 2, name: "b", x: 0, y: 0, width: 288, height: 144, zOrder: 2 }
-     ]));
+  // A container is 288×144 at the most: the glasses refuse a larger one, and
+  // the simulator does not, so this has to be caught here.
+  ok("oversize tile rejected",
+     bad([{ id: 1, name: "x", x: 0, y: 0, width: 576, height: 288, zOrder: 1 }]));
+  ok("undersize tile rejected",
+     bad([{ id: 1, name: "x", x: 0, y: 0, width: 16, height: 16, zOrder: 1 }]));
+  // Containers do not have to cover the surface: what they leave is simply not sent.
+  ok("a layout with gaps is accepted",
+     !bad([{ id: 1, name: "x", x: 0, y: 0, width: 288, height: 144, zOrder: 1 }]));
+  ok("a layout with no image containers is accepted", !bad([]));
 }
 
 // 6. Text wrapping respects the box and truncation actually shortens.
@@ -300,8 +303,8 @@ for (const s of screens) {
   ok("reset forces a full repaint", diff.peek(tiles).length === 2);
 }
 
-// 13. The measured layout search beats the reference layout on its own metric.
-//     If it did not, the whole idea would be decoration.
+// 13. A layout fitted to what a screen draws beats the reference layout on its
+//     own metric. If it did not, the whole idea would be decoration.
 {
   const f = new GlyphFrame({ supersample: 2, surface: "outline" });
   const recorder = new ChangeRecorder();
@@ -310,13 +313,12 @@ for (const s of screens) {
     screens[0].render(ctx(f, 4000 + step * 100));
     recorder.observe(f.toLevels());
   }
-  // Step 16 keeps the reference quadrant seams (288, 144) inside the search
-  // space, so "no worse than quadrants" is a fair comparison rather than a
-  // grid artefact.
-  const best = recorder.suggest({ step: 16 });
+  const best = recorder.fit();
   const baseline = recorder.cost(TILE_LAYOUTS.quadrants);
-  ok("search returns a valid layout", validateLayout(best.layout).length === 0, best.layout.note);
-  ok("search is no worse than quadrants", best.bytes <= baseline.bytes,
+  ok("a fitted layout is valid", validateLayout(best.layout).length === 0, best.layout.note);
+  ok("a fitted layout costs no more updates than quadrants", best.updates <= baseline.updates,
+     `${best.updates} vs ${baseline.updates} updates`);
+  ok("a fitted layout carries no more bytes than quadrants", best.bytes <= baseline.bytes,
      `${(best.bytes / 1024).toFixed(0)} KB vs ${(baseline.bytes / 1024).toFixed(0)} KB`);
   f.dispose();
 }
@@ -380,8 +382,10 @@ for (const s of screens) {
 
 // 16. Tiles are packed straight out of the level buffer. They must be exactly
 //     what slicing and packGray4 would have produced, for every shipped layout.
+//     (Without the compressor's hints, which change a pixel here and there on
+//     purpose: those have a test of their own.)
 for (const [name, layout] of Object.entries(TILE_LAYOUTS)) {
-  const f = new GlyphFrame({ tileLayout: layout });
+  const f = new GlyphFrame({ tileLayout: layout, hints: false });
   f.raster.clear(0);
   screens[3].render(ctx(f, 2500, 3));
   const frame = f.toFrame();
@@ -434,10 +438,13 @@ for (const [name, layout] of Object.entries(TILE_LAYOUTS)) {
   };
 
   // Two frames that differ only inside the top-left quadrant (tile id 10).
+  // Something is drawn in two of the four quadrants (10 and 13); the other two
+  // stay empty, and an empty container on a new page is not sent at all.
   const f = new GlyphFrame({ tileLayout: TILE_LAYOUTS.quadrants });
   const draw = (lit) => {
     f.raster.clear(0);
     f.raster.rect({ x: 400, y: 200, width: 60, height: 40 }, { fill: 9 });
+    f.raster.rect({ x: 100, y: 90, width: 40, height: 20 }, { fill: 4 });
     if (lit) f.raster.rect({ x: 20, y: 20, width: 40, height: 40 }, { fill: 15 });
     return f.toFrame();
   };
@@ -448,12 +455,14 @@ for (const [name, layout] of Object.entries(TILE_LAYOUTS)) {
     const rt = new GlyphRuntime({ bridge });
     await rt.start();
     await rt.render(draw(false));
-    ok("first frame sends every tile", bridge.log.length === 4, bridge.log.join(","));
+    ok("first frame sends every tile with something in it, and no empty one",
+       bridge.log.length === 2 && bridge.log.includes(10) && bridge.log.includes(13), bridge.log.join(","));
     await rt.render(draw(false));
-    ok("an unchanged frame sends nothing", bridge.log.length === 4);
+    ok("an unchanged frame sends nothing", bridge.log.length === 2);
     await rt.render(draw(true));
-    ok("a local change sends one tile", bridge.log.length === 5 && bridge.log[4] === 10, bridge.log.join(","));
-    ok("stats count PNG bytes separately", rt.stats.sent === 5 && rt.stats.encodedBytes > 0 && rt.stats.bytes === 4 * 20736 + 20736);
+    ok("a local change sends one tile", bridge.log.length === 3 && bridge.log[2] === 10, bridge.log.join(","));
+    ok("stats count PNG bytes separately", rt.stats.sent === 3 && rt.stats.encodedBytes > 0 && rt.stats.bytes === 3 * 20736,
+       `${rt.stats.sent} sent, ${rt.stats.bytes} B`);
     await rt.stop();
   }
 
@@ -502,11 +511,11 @@ for (const [name, layout] of Object.entries(TILE_LAYOUTS)) {
     const bridge = fakeBridge();
     const rt = new GlyphRuntime({ bridge });
     await rt.start();
-    bridge.fail.add(11);
+    bridge.fail.add(13);
     await rt.render(draw(false));
-    ok("a refused tile is not recorded as shown", !bridge.shown.has(11) && bridge.log.length === 3);
+    ok("a refused tile is not recorded as shown", !bridge.shown.has(13) && bridge.log.length === 1, bridge.log.join(","));
     await rt.render(draw(false));
-    ok("a refused tile is resent", bridge.shown.has(11) && bridge.log.length === 4, bridge.log.join(","));
+    ok("a refused tile is resent", bridge.shown.has(13) && bridge.log.length === 2, bridge.log.join(","));
     await rt.stop();
   }
 
@@ -526,7 +535,7 @@ for (const [name, layout] of Object.entries(TILE_LAYOUTS)) {
     await Promise.all([rt.start(), rt.start()]);
     ok("concurrent start() creates one page", bridge.created === 2, `${bridge.created} pages`);
     await rt.render(draw(true));
-    ok("a restarted runtime repaints everything", bridge.log.length - afterStop === 4, `${bridge.log.length - afterStop}`);
+    ok("a restarted runtime repaints everything", bridge.log.length - afterStop === 2, `${bridge.log.length - afterStop}`);
     await rt.stop();
   }
 
@@ -705,6 +714,7 @@ const inkIn = (px, x0, y0, x1, y1, min = 1) => {
   const none = { x: 20, y: 20, width: 0, height: 0 };
   const bad = [NaN, Infinity, -Infinity, -5, 0];
   const calls = {
+    matrixText: (g, r, v) => { G.matrixText(g, "12:34 -5.0%+/°x", r.x, r.y, { cell: v, dot: v, gray: v }); G.matrixText(g, "", r.x, r.y); },
     headingTape: (g, r, v) => G.headingTape(g, r, v, { span: v, minorEvery: v, labelEvery: v, bug: v }),
     valueTape: (g, r, v) => G.valueTape(g, r, v, { step: v, labelEvery: v, visible: v, bug: v, min: 0 }),
     pitchLadder: (g, r, v) => G.pitchLadder(g, r, v, v, { step: v, pxPerDeg: v }),
@@ -835,7 +845,7 @@ const inkIn = (px, x0, y0, x1, y1, min = 1) => {
   // added here fails this, rather than quietly going untested.
   const modules = await Promise.all(["hud", "overlays", "content", "inputs", "motion"].map((m) => import(`/src/glyph/${m}.ts`)));
   const drawn = modules.flatMap((m) => Object.entries(m).filter(([, v]) => typeof v === "function").map(([k]) => k));
-  const skip = new Set(["formatDuration", "gestureGlyph"]);
+  const skip = new Set(["formatDuration", "gestureGlyph", "matrixWidth"]);
   const untested = drawn.filter((name) => !skip.has(name) && !(name in calls));
   ok("every component is in the degenerate-input test", untested.length === 0, untested.join(", "));
 }
@@ -1423,7 +1433,9 @@ const shot = (draw, options = {}) => {
 //     stepped by hand, which is also how they are filmed.
 {
   let set = null;
-  try { set = await loadFontSet("/fonts/inter.json"); } catch { /* not built */ }
+  // Both atlases: Inter for what is drawn, and the stand-in for the glasses'
+  // own font for what is said.
+  try { set = await loadFontSet("/fonts/inter.json", "/fonts/g2-native.json"); } catch { /* not built */ }
   const problems = [];
   const report = [];
   for (const demo of demos) {
@@ -1457,12 +1469,17 @@ const shot = (draw, options = {}) => {
      problems.length === 0, problems.length ? problems.join("; ") : report.join(", "));
 
   // The capsule at rest reads nothing that moves, so it asks for no frames.
+  // While it is waiting for something — the message to leave — it does not
+  // ask for frames either: it says when, and is left alone until then.
   const capsule = demos.find((d) => d.id === "capsule").create()[0];
   const f = new GlyphFrame();
-  const busy = (now) => { f.raster.clear(0); return M.trackMotion(() => capsule.render(ctx(f, now))); };
-  const arrived = busy(2000), showing = busy(3000);
-  busy(5500);
-  ok("a screen at rest asks for no frames; one with something due does", arrived && showing && busy(7000) === false && busy(9000) === false, `${arrived} ${showing}`);
+  const read = (now) => { f.raster.clear(0); return M.measureMotion(() => capsule.render(ctx(f, now))); };
+  const arriving = read(2000), showing = read(3000), leaving = read(5500), after = read(7000), later = read(9000);
+  ok("a screen that is changing asks for frames", arriving.moving && leaving.moving, `${arriving.moving} ${leaving.moving}`);
+  ok("a screen waiting for a moment says when, and asks for no frames until then",
+     !showing.moving && showing.wakeAt === 5400, `moving ${showing.moving}, wake ${showing.wakeAt}`);
+  ok("a screen at rest asks for nothing", !after.moving && !later.moving && after.wakeAt === Infinity && later.wakeAt === Infinity,
+     `${after.moving} ${later.moving} ${after.wakeAt}`);
   f.dispose();
 }
 

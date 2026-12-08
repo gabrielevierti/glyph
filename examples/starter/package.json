@@ -1,0 +1,23 @@
+{
+  "name": "my-glyph-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "sim": "evenhub-simulator http://localhost:5173",
+    "qr": "evenhub qr --port 5173",
+    "pack": "npm run build && evenhub pack app.json dist -o my-glyph-app.ehpk"
+  },
+  "dependencies": {
+    "@evenrealities/even_hub_sdk": "^0.0.16",
+    "@gabrielevierti/glyph": "github:gabrielevierti/glyph"
+  },
+  "devDependencies": {
+    "@evenrealities/evenhub-cli": "^0.1.11",
+    "@evenrealities/evenhub-simulator": "^0.9.5",
+    "typescript": "^5.8.3",
+    "vite": "^7.1.0"
+  }
+}
