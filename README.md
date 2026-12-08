@@ -10,6 +10,7 @@
   <a href="#say-it-or-draw-it"><b>Say it or draw it</b></a> ·
   <a href="#demo-apps"><b>Demos</b></a> ·
   <a href="#examples"><b>Examples</b></a> ·
+  <a href="#glyph-on-custom-firmware"><b>Custom firmware</b></a> ·
   <a href="docs/GETTING-STARTED.md"><b>Guide</b></a> ·
   <a href="docs/NATIVE-TEXT.md"><b>Text</b></a> ·
   <a href="docs/TRANSPORT.md"><b>The link</b></a> ·
@@ -19,11 +20,31 @@
 
 </div>
 
-Glyph is a UI framework for **Even Realities G2** smart glasses: a 576 × 288 display with 16 levels of green, fed over Bluetooth by a web page on a phone.
+Glyph is a UI framework for **Even Realities G2** smart glasses: a green display with 16 gray levels, fed over Bluetooth by a web page on a phone. It comes in two editions, built from the same code:
 
-That link is the whole design problem. A picture takes it 150 milliseconds before a pixel has moved, and one thing crosses at a time — so an interface that runs at 30 frames a second in a browser runs at 3 on the glasses, with every touch waiting its turn. Glyph is built round the link instead of in spite of it:
+| | **Glyph** | **Glyph on custom firmware** |
+|---|---|---|
+| Runs on | every pair of G2s, with the Even app | G2s flashed with the community firmware [g2flash](https://github.com/jimrandomh/g2flash) |
+| Ships through | the Even Hub store | your own page or app |
+| Display | 576 × 288 | the whole panel, 640 × 480 |
+| Motion | ~15 frames a second for text, 2–5 for pictures, sent by the phone; lists and long text moved by the glasses | **90 frames a second, played by the glasses themselves** |
+| A touch costs | a text update or two, ~100 ms | one small list, about 1.5 KB |
+| Status | complete; tested in Even's simulator | complete; tested against a stand-in for the firmware, not yet on real glasses |
+| Licence | MIT | GPL-3.0 (`src/cfw`, `examples/cfw`) |
 
-- **It lets the glasses move what they can.** A list and a long text are the firmware's to move: a swipe is answered on the glasses, at once, and nothing is sent. Nothing an app sends can be that fast.
+Everyone gets the first: components, animations and everything else, working on stock glasses. Whoever installs g2flash unlocks the second — and the same art, the same tweens and springs, play on the glasses at their own frame rate.
+
+<p align="center">
+  <img src="img/versus/launcher.gif" width="100%" alt="The same swipes on two pairs of glasses. Left: Glyph on stock firmware, in the 576 by 288 area Even Hub apps get. Right: Glyph on custom firmware, on the whole 640 by 480 panel, the focus sliding and the list scrolling at 90 frames a second.">
+  <br>
+  <sub>The same swipes at the same moments, each at the glasses' true resolution. <b>Left:</b> Glyph on stock firmware — the frame inside is the 576 × 288 that Even Hub apps get. <b>Right:</b> Glyph on custom firmware, on the whole panel. Both simulated: see <a href="#what-is-known-and-what-is-not">what is known and what is not</a>.</sub>
+</p>
+
+### Glyph: built round the link
+
+On stock firmware everything crosses Bluetooth. A picture takes the link 150 milliseconds before a pixel has moved, and one thing crosses at a time — so an interface that runs at 30 frames a second in a browser runs at 3 on the glasses, with every touch waiting its turn. Glyph is built round the link instead of in spite of it:
+
+- **It lets the glasses move what they can.** A list and a long text are the firmware's to move: a swipe is answered on the glasses, at once, and nothing is sent.
 - **It says what can be said.** Words go to the glasses as words and the glasses draw them: 65 ms, fifteen updates a second — as fast as the link takes anything. Bars, charts and big digits are made of characters, so they move at that speed too.
 - **It draws what has to be drawn** — in small containers placed only where the pictures are, compressed hard, each sent once and painted for the moment it will land.
 - **It schedules the link**: words before pictures, the answer to a touch before anything else, a ration for motion nobody asked for, and a clock tick that lands on the second.
@@ -32,14 +53,12 @@ That link is the whole design problem. A picture takes it 150 milliseconds befor
 <p align="center">
   <img src="img/compare/home.gif" width="640" alt="The Home demo, filmed twice at once: the browser preview above, the simulated glasses below. A touch reaches the glasses in about a tenth of a second.">
   <br>
-  <sub>The <b>Home</b> demo. Above, what the app draws; below, what the glasses would show, on a link of 150 ms a picture and 65 ms a line of text. Simulated: see <a href="#what-is-known-and-what-is-not">what is known and what is not</a>.</sub>
+  <sub>The <b>Home</b> demo. Above, what the app draws; below, what the glasses would show, on a link of 150 ms a picture and 65 ms a line of text.</sub>
 </p>
 
-On that link, across the nine demo apps, a touch shows on the glasses in **95 to 130 ms** on average and everything it causes is there within about a second — and in the one built on a list and a scrolling text, twenty-three touches in twenty-five are answered by the glasses themselves, in no time at all. The 0.6 versions of these demos, drawn as full-screen pictures, took 520 to 1040 ms to show a first change on the same simulated link, and most never caught up with their own animation.
+On that link, across the nine demo apps, a touch shows on the glasses in **95 to 130 ms** on average and everything it causes is there within about a second — and in the one built on a list and a scrolling text, twenty-three touches in twenty-five are answered by the glasses themselves, in no time at all. The 0.6 versions of these demos, drawn as full-screen pictures, took 520 to 1040 ms to show a first change on the same simulated link.
 
-Thirty frames a second is not on offer: the quickest thing an app can send takes the link about 60 ms, whoever measures it. [How fast anything can move](docs/TRANSPORT.md#how-fast-anything-can-move) has the figures and where they come from.
-
-**On custom firmware it is.** An experimental module, [`@gabrielevierti/glyph/cfw`](docs/CFW.md), targets the community firmware g2flash, whose glasses keep *display lists* — drawing whose coordinates are programs of time — and redraw them themselves every 11 ms. Glyph draws the art once and compiles its tweens and springs into those programs: a swipe sends about 1.5 KB and the motion plays on the glasses at 90 frames a second. It is GPL-3.0 and not yet run on real glasses, and the firmware voids the warranty; it connects over Web Bluetooth with no Even app in between. [Which path to use](docs/CFW.md#two-ways-to-run-glyph), and four scenes filmed at the glasses' own frame rate: a launcher, navigation, music, and the whole 640 × 480 panel.
+Thirty frames a second is not on offer on stock firmware: the quickest thing an app can send takes the link about 60 ms, whoever measures it. [How fast anything can move](docs/TRANSPORT.md#how-fast-anything-can-move) has the figures and where they come from. Past that is [the custom firmware](#glyph-on-custom-firmware).
 
 ## Quick start
 
@@ -176,6 +195,45 @@ Six small apps in [`examples/`](examples), each one file with nothing in it but 
 
 `npm run examples` opens them, each beside simulated glasses.
 
+## Glyph on custom firmware
+
+> **Experimental.** For G2s running [g2flash](https://github.com/jimrandomh/g2flash), the community firmware behind [Faceclaw](https://github.com/jimrandomh/faceclaw). Installing it voids the warranty and can brick the glasses; an update from the Even app puts the stock firmware back. This edition has been tested against a stand-in for the firmware's receiver, not yet on real glasses.
+
+g2flash lets the glasses keep **display lists**: drawing — rectangles, lines, images, copies of a region — whose coordinates are small programs of time. The glasses redraw a list themselves every 11 ms, once per scan of their 90 Hz panel, for as long as anything in it moves. So the design turns round: the phone draws the art once, with all of Glyph's fonts, icons and components, and sends it once. A touch sends one small list saying where everything goes and how; the glasses play it.
+
+```ts
+import { CfwSession, G2CfwLink, SessionList, tweenExpr, webBluetoothArms } from "@gabrielevierti/glyph/cfw";
+
+const link = new G2CfwLink(await webBluetoothArms());   // left arm, then right; no Even app in between
+await link.start();                                      // checks for g2flash, takes the display
+const session = new CfwSession(link);
+
+session.screen(backgroundLevels);                        // pixels under everything, sent once
+const rows = session.image("rows", rowStripLevels, 300, 416);
+
+link.onGesture((gesture) => {
+  const now = performance.now();
+  box.to(focus, now);                                    // Glyph's own Tween
+  scroll.to(first * 52, now);
+  session.present(new SessionList()
+    .copy(rows, 0, tweenExpr(scroll, now), 300, 260, 48, 108)          // a list that scrolls
+    .roundRect(42, tweenExpr(box, now), 312, 48, { border: 15, radius: 12 }));  // a focus that slides
+});
+```
+
+A `Tween` on any of the firmware's curves becomes the same curve on the glasses, to the pixel; a `Spring`, an overshoot or any function of your own is sent as straight pieces within a third of a pixel. `session.frame()` shows exactly what the lens will — the drawing is the firmware's own, rebuilt in the browser — so you can design and film without glasses.
+
+<table>
+  <tr>
+    <td valign="top"><img src="img/versus/navigate.gif" width="100%" alt="Navigation side by side: left, stock Glyph's route screen; right, the custom firmware's, with digit wheels rolling and a dot moving on a map"><br><b>Navigation.</b> <sub>Right: the distance rolls on digit wheels, and the bar and the dot on the map move for the whole approach from a single list. The phone sends about 250 bytes a second.</sub></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="img/versus/music.gif" width="100%" alt="Music side by side: left, stock Glyph's player; right, the custom firmware's, with a sixteen-bar equaliser moving smoothly"><br><b>Music.</b> <sub>Right: the equaliser, the scrolling title and the time bar run on the glasses for a minute from one list; a tap to pause is 600 bytes.</sub></td>
+  </tr>
+</table>
+
+**Try it.** `npm run dev` and open [`/examples/cfw/index.html`](examples/cfw/index.html): the scenes run in the browser as the lens would show them, and **Connect glasses** runs them on a pair with g2flash (Web Bluetooth: Chrome on Android or a computer, Bluefy on iPhone). The scenes are in [`examples/cfw`](examples/cfw) — a launcher, navigation, music, and the whole 640 × 480 panel — and **[Glyph on custom firmware](docs/CFW.md)** has the rest: what is in the module, what is not done, and the sources.
+
 ## What is in the box
 
 <picture>
@@ -248,7 +306,10 @@ Adding `?demo=home` to the address runs a demo instead of the reference screens.
 | `npm test` | The browser suite: rendering, packing, layout, components, motion, the runtime against a stand-in bridge |
 | `npm run test:link` | The link: compression, costs, platform rules, native text, scheduling, and every demo and example held to a budget |
 | `npm run test:sim` | Demos and examples in the official Even Hub simulator, against what Glyph sent |
+| `npm run test:cfw` | The custom-firmware edition: wire format, expressions, motion, drawing, and the Bluetooth link against a stand-in firmware |
 | `npm run compare` | Films each demo, preview above and simulated glasses below; `-- --numbers` for the table |
+| `node tools/versus.mjs <launcher\|navigate\|music>` | Films stock and custom-firmware Glyph side by side, at the glasses' true resolution |
+| `node tools/cfw-film.mjs <scene>` | Films a custom-firmware scene at 90 frames a second |
 | `npm run record` | Films the preview alone, and the reference screens |
 | `npm run bench` | Measures the real link, with glasses paired |
 | `npm run tiles` · `npm run ink` | What each layout costs each screen; how much each screen lights |
@@ -267,6 +328,7 @@ Tests and films render in a real browser: `npx playwright install chromium` down
 | **[The link](docs/TRANSPORT.md)** | What everything costs, where the numbers come from, how Glyph schedules it |
 | **[Motion](docs/MOTION.md)** | Tweens, springs, morphs, transitions — and what the glasses make of them |
 | **[Components](docs/COMPONENTS.md)** | All 136, with their parameters |
+| **[Glyph on custom firmware](docs/CFW.md)** | Display lists, motion played by the glasses, the Bluetooth link, the scenes |
 | **[Changelog](CHANGELOG.md)** | What changed in 0.7, and what to change in your code |
 
 ## What is known and what is not
@@ -277,6 +339,7 @@ Tests and films render in a real browser: `npx playwright install chromium` down
 - **Gray levels.** The simulator shows the top seven of the sixteen alike. Nothing in Glyph relies on telling them apart.
 - **Rendering needs a browser canvas.** There is no Node.js backend, so tests run in a browser.
 - **A change of containers is a new page**, about 150 ms. Layouts are per screen, not per frame.
+- **The custom-firmware edition has not run on glasses.** Its drawing follows the firmware's source and its Bluetooth side follows Faceclaw's session code; both are tested against stand-ins, not hardware. It sends messages uncompressed and one at a time, which works but is slower to upload than it could be. The 90 ms from a touch to motion in its films is an estimate.
 
 ## Made with Glyph
 
@@ -306,7 +369,7 @@ Bug reports, example apps, rendering fixes and — above all — measurements fr
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Glyph is MIT: see [LICENSE](LICENSE). The custom-firmware edition — [`src/cfw`](src/cfw) and [`examples/cfw`](examples/cfw) — is GPL-3.0-or-later, like the firmware it is written against; it is a separate entry point (`@gabrielevierti/glyph/cfw`), so an app that does not import it is MIT throughout.
 
 ---
 
